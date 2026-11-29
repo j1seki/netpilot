@@ -12,6 +12,7 @@ import (
 // caller's rule engine, so the data path stays independent of the database and UI packages.
 type FlowPolicy struct {
 	PID                int     `json:"-"`
+	UDPSourcePort      uint16  `json:"-"`
 	AppName            string  `json:"appName,omitempty"`
 	AppPath            string  `json:"appPath,omitempty"`
 	PreferredNIC       string  `json:"preferredNic,omitempty"`
@@ -224,15 +225,15 @@ func (b *Balancer) acquirePolicySlot(f Family, policy FlowPolicy, tried map[stri
 			if target == "" && policy.PreferredNIC != "" {
 				continue
 			}
-			if sl := b.S.AcquireFor(f, tried); sl != nil {
+			if sl := b.S.AcquireUDP(f, tried, policy.UDPSourcePort); sl != nil {
 				return sl
 			}
 		case "FASTEST":
-			if sl := b.S.acquireFor(f, nil, tried, true, true); sl != nil {
+			if sl := b.S.acquireFor(f, nil, tried, true, true, 0); sl != nil {
 				return sl
 			}
 		default:
-			if sl := b.S.acquireFor(f, map[string]struct{}{target: {}}, tried, true, false); sl != nil {
+			if sl := b.S.acquireFor(f, map[string]struct{}{target: {}}, tried, true, false, 0); sl != nil {
 				return sl
 			}
 		}

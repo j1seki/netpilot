@@ -32,10 +32,13 @@ func PNGSize(on bool, size int) []byte {
 }
 
 func ICO(on bool) []byte {
-	pngData := PNGSize(on, 64)
+	return pngICO(PNGSize(on, 64), 64)
+}
+
+func pngICO(pngData []byte, size byte) []byte {
 	var b bytes.Buffer
 	_ = binary.Write(&b, binary.LittleEndian, [3]uint16{0, 1, 1})
-	b.Write([]byte{64, 64, 0, 0})
+	b.Write([]byte{size, size, 0, 0})
 	_ = binary.Write(&b, binary.LittleEndian, [2]uint16{1, 32})
 	_ = binary.Write(&b, binary.LittleEndian, [2]uint32{uint32(len(pngData)), 6 + 16})
 	b.Write(pngData)
@@ -169,11 +172,9 @@ func clamp01(v float64) float64 {
 
 func segDist(px, py, ax, ay, bx, by float64) float64 {
 	dx, dy := bx-ax, by-ay
-	t := ((px-ax)*dx + (py-ay)*dy) / (dx*dx + dy*dy)
-	if t < 0 {
-		t = 0
-	} else if t > 1 {
-		t = 1
+	t := 0.0 // a segment of no length is a dot
+	if l := dx*dx + dy*dy; l > 0 {
+		t = clamp01(((px-ax)*dx + (py-ay)*dy) / l)
 	}
 	return math.Hypot(px-(ax+t*dx), py-(ay+t*dy))
 }

@@ -67,7 +67,7 @@ jobs:
         if: steps.check.outputs.changed == 'true'
         run: |
           CGO_ENABLED=0 go vet ./internal/... ./cmd/net-merge/...
-          CGO_ENABLED=0 go test ./internal/engine/... ./internal/state/... ./internal/nics/... ./tests/common/... ./tests/scenarios/...
+          CGO_ENABLED=0 go test ./internal/... ./cmd/net-merge/... ./tests/common/... ./tests/scenarios/...
           CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/net-merge" ./cmd/net-merge
 
       - name: Open or update sync pull request
@@ -112,7 +112,7 @@ jobs:
 
           Verification run on this branch:
           - \`go vet ./internal/... ./cmd/net-merge/...\`
-          - \`go test ./internal/engine/... ./internal/state/... ./internal/nics/...\`
+          - \`go test ./internal/... ./cmd/net-merge/... ./tests/common/... ./tests/scenarios/...\`
           - \`go build ./cmd/net-merge\`
 
           Review the diff and merge into \`${BASE_BRANCH}\`. This workflow never pushes

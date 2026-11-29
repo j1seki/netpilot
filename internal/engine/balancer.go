@@ -203,7 +203,7 @@ func (b *Balancer) dialTCPAddress(ctx context.Context, host string, port int, po
 			LocalAddr: &net.TCPAddr{IP: addr.ip(f)},
 			Control:   nics.ForceEgress(addr.index, f == Fam6),
 			Timeout:   b.ConnectTimeout,
-			KeepAlive: 30 * time.Second,
+			KeepAlive: b.S.keepAlive(sl),
 		}
 		conn, err := d.DialContext(ctx, network, net.JoinHostPort(host, strconv.Itoa(port)))
 		if err == nil {
@@ -213,6 +213,8 @@ func (b *Balancer) dialTCPAddress(ctx context.Context, host string, port int, po
 		c := classify(err)
 		if c.linkDown {
 			b.S.Fail(sl, f, b.FailCooldown)
+		} else if c.retry && ctx.Err() == nil { // not when the caller gave up: that says nothing about the link
+			b.S.Suspect(sl, f)
 		}
 		rep, lastErr = c.rep, err
 		if !c.retry || ctx.Err() != nil {

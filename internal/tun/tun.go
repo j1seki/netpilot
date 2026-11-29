@@ -137,7 +137,11 @@ func (p tunProxy) DialContext(ctx context.Context, m *M.Metadata) (net.Conn, err
 	}
 	policy := p.b.ResolvePolicy(appName, appPath, dst)
 	policy.PID = appPID
-	return p.b.DialPinnedFor(ctx, dst, int(m.DstPort), policy)
+	conn, err := p.b.DialPinnedFor(ctx, dst, int(m.DstPort), policy)
+	if err != nil {
+		return nil, err
+	}
+	return keepReading{conn}, nil
 }
 
 func (p tunProxy) DialUDP(m *M.Metadata) (net.PacketConn, error) {
@@ -153,6 +157,7 @@ func (p tunProxy) DialUDP(m *M.Metadata) (net.PacketConn, error) {
 	id := procnet.Identify(pid)
 	policy := p.b.ResolvePolicy(id.Name, id.Path, dst.String())
 	policy.PID = pid
+	policy.UDPSourcePort = m.SrcPort
 	return p.b.ListenUDPWithPolicy(context.Background(), f, netip.AddrPortFrom(dst, m.DstPort), policy)
 }
 

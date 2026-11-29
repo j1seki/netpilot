@@ -89,13 +89,30 @@ func (s *Scheduler) probeDue() []*probeJob {
 				every = 0
 			case stateDown:
 				every = probeEveryDown
+			case stateUp:
+				// A probe wakes a phone's mobile radio, which then stays on for seconds. So a
+				// phone that is up is probed rarely, and not at all while traffic arrives over
+				// it: that proves as much as a probe does. A timed-out connection brings the
+				// probe forward (see Suspect).
+				if sl.phone.Load() && !sl.suspect[f] && !sl.recheck[f] {
+					every = probeEveryPhone
+				}
 			}
-			if now.Sub(sl.lastProbe[f]) >= every {
-				job := &probeJob{sl: sl, f: f, addr: sl.addr.Load()}
-				sl.lastProbe[f] = now
-				sl.probing[f] = job
-				due = append(due, job)
+			if now.Sub(sl.lastProbe[f]) < every {
+				continue
 			}
+			// Data arriving now, not just some time ago, stands in for the probe. The probe stays
+			// due, so it runs once the data stops: a phone that lost its signal mid-transfer is
+			// found within probeEveryUp, not probeEveryPhone after the last skipped probe. Probes
+			// are still at least probeEveryPhone apart.
+			if every == probeEveryPhone && now.Sub(sl.heard[f]) < probeEveryUp {
+				continue
+			}
+			sl.probedSuspect[f] = sl.suspect[f] && !sl.recheck[f]
+			sl.lastProbe[f], sl.suspect[f], sl.recheck[f] = now, false, false
+			job := &probeJob{sl: sl, f: f, addr: sl.addr.Load()}
+			sl.probing[f] = job
+			due = append(due, job)
 		}
 	}
 	return due

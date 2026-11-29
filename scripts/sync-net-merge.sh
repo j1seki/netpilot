@@ -25,7 +25,7 @@ cd "$(dirname "$0")/.."
 
 # Packages that come from the net-merge engine. Everything else in internal/ is
 # NetPilot's own code and must never be touched by this script.
-engine_pkgs="engine icon logx nics platform state tray tun update"
+engine_pkgs="engine icon logx nics platform provider state tray tun update winmenu"
 entry_pkgs="cmd/net-merge"
 
 new_tag="${1:-}"
@@ -58,7 +58,7 @@ fetch_source() {
 # Go's internal/ rule means an external module cannot import these packages, so
 # rewrite the module path while syncing.
 rewrite_imports() {
-  sed 's|net-merge/|netpilot/|g' "$1"
+  sed 's|"net-merge/internal/|"netpilot/internal/|g' "$1"
 }
 
 fetch_source "$have_tag" "$work/base"
