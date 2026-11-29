@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -58,6 +59,7 @@ type Slot struct {
 	actF                  [2]atomic.Int64
 	bytesIn, bytesOut     [2]atomic.Int64
 	limit                 atomic.Pointer[limitPair] // nil = unlimited; see limit.go
+	phone                 atomic.Bool               // a phone sharing its mobile data; see phone.go
 
 	// guarded by Scheduler.mu
 	weight          [2]float64
@@ -65,11 +67,21 @@ type Slot struct {
 	state           [2]linkState
 	probing         [2]*probeJob
 	lastProbe       [2]time.Time
+	heard           [2]time.Time     // the last tick that saw data arrive, see probeDue
+	suspect         [2]bool          // a connection timed out: probe now, see Suspect
+	timedOut        [2]time.Time     // when a connection in this family last timed out, see SetState
+	suspectWait     [2]time.Duration // see Suspect
+	probedSuspect   [2]bool          // the probe in flight was brought forward by Suspect
+	recheck         [2]bool          // a failed probe was set aside as the link was busy: probe again soon
+	heat            time.Duration
+	cooling         bool // held at the cool rate, see cool
 	downUntil       [2]time.Time
 	lastIn, lastOut [2]int64
 	rateIn, rateOut [2]float64 // bytes/s over the last tick
 	peak            [2]float64 // observed capacity: max recent rateIn+rateOut
 	flows           [2]map[*flowActivity]struct{}
+	udpFlows        [2]map[*udpFlowActivity]struct{}
+	gameActive      bool
 
 	// Internet-probe timing, used by the latency-aware scheduler. rttOK is false until the
 	// first successful probe, so a brand-new adapter is not penalised for having no sample.
@@ -111,6 +123,38 @@ func (s *Scheduler) untrack(sl *Slot, f Family, a *flowActivity) {
 	s.mu.Unlock()
 }
 
+// trackUDP follows one socket for game detection. appPort is the application's own port: the tunnel
+// opens a socket per destination, so who an application talks to is only seen across its sockets.
+func (s *Scheduler) trackUDP(sl *Slot, f Family, appPort uint16) *udpFlowActivity {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	app := s.apps[appPort]
+	if app == nil {
+		if s.apps == nil {
+			s.apps = map[uint16]*appPeers{}
+		}
+		app = &appPeers{}
+		s.apps[appPort] = app
+	}
+	app.sockets++
+	u := &udpFlowActivity{app: app, appPort: appPort}
+	if sl.udpFlows[f] == nil {
+		sl.udpFlows[f] = make(map[*udpFlowActivity]struct{})
+	}
+	sl.udpFlows[f][u] = struct{}{}
+	return u
+}
+func (s *Scheduler) untrackUDP(sl *Slot, f Family, u *udpFlowActivity) {
+	s.mu.Lock()
+	delete(sl.udpFlows[f], u)
+	if u.app != nil {
+		if u.app.sockets--; u.app.sockets == 0 {
+			delete(s.apps, u.appPort)
+		}
+	}
+	s.mu.Unlock()
+}
+
 func (sl *Slot) busy(f Family) int64 {
 	// Acquired but not yet tracked flows are connecting, and must count too.
 	n := max(int64(0), sl.actF[f].Load()-int64(len(sl.flows[f])))
@@ -146,6 +190,8 @@ type SlotStats struct {
 
 	LatencyMs float64 // smoothed internet-probe RTT, 0 until the first successful probe
 	JitterMs  float64 // smoothed variation between probe RTTs
+	Phone     bool    // a phone sharing its mobile data
+	CoolMbps  float64 // Mbit/s the phone saver holds it to right now, 0 = not held
 }
 
 // RoutingMode controls how the scheduler selects across healthy adapters:
@@ -178,10 +224,14 @@ type Scheduler struct {
 	latencyAware bool
 	probe4       []string
 	probe6       []string
+	gameMode     bool
+	apps         map[uint16]*appPeers
+	coolOn       atomic.Bool
+	coolMbps     float64
 }
 
 func NewScheduler(nics []nics.Nic) *Scheduler {
-	s := &Scheduler{now: time.Now, mode: ModeSpeed}
+	s := &Scheduler{now: time.Now, mode: ModeSpeed, coolMbps: DefaultCoolMbps}
 	s.Update(nics)
 	return s
 }
@@ -210,11 +260,9 @@ func (s *Scheduler) Mode() (RoutingMode, string, string) {
 }
 
 // SetAuto makes Tick derive weights from observed throughput instead of the static ones.
-func (s *Scheduler) SetAuto(on bool) {
-	s.mu.Lock()
-	s.auto = on
-	s.mu.Unlock()
-}
+func (s *Scheduler) SetAuto(on bool)     { s.mu.Lock(); s.auto = on; s.mu.Unlock() }
+func (s *Scheduler) SetGameMode(on bool) { s.mu.Lock(); s.gameMode = on; s.mu.Unlock() }
+func (s *Scheduler) GameMode() bool      { s.mu.Lock(); defer s.mu.Unlock(); return s.gameMode }
 
 // SetLatencyAware makes new flows prefer adapters with lower probe RTT and jitter. It is
 // deliberately opt-in: aggressive latency preference can leave a fast but high-latency link
@@ -264,9 +312,8 @@ func (s *Scheduler) RecordProbe(sl *Slot, f Family, up bool, rtt time.Duration) 
 }
 
 func (s *Scheduler) recordProbeLocked(sl *Slot, f Family, up bool, rtt time.Duration) {
+	s.setStateLocked(sl, f, up)
 	if up {
-		sl.state[f] = stateUp
-		sl.downUntil[f] = time.Time{}
 		ms := float64(rtt) / float64(time.Millisecond)
 		if ms < 0 {
 			ms = 0
@@ -284,9 +331,7 @@ func (s *Scheduler) recordProbeLocked(sl *Slot, f Family, up bool, rtt time.Dura
 			sl.rttOK[f] = true
 		}
 		sl.lastRTT[f] = ms
-		return
 	}
-	sl.state[f] = stateDown
 }
 
 func cleanTargets(in []string) []string {
@@ -331,7 +376,7 @@ func (s *Scheduler) SetLimit(name string, mbitPerSec float64) {
 	}
 	for _, sl := range s.slots {
 		if sl.key == name {
-			sl.setLimit(s.effectiveLimit(sl.key))
+			s.applyLimit(sl)
 		}
 	}
 }
@@ -347,7 +392,7 @@ func (s *Scheduler) SetLimits(limits map[string]float64) {
 		}
 	}
 	for _, sl := range s.slots {
-		sl.setLimit(s.effectiveLimit(sl.key))
+		s.applyLimit(sl)
 	}
 }
 
@@ -362,9 +407,7 @@ func (s *Scheduler) SetQuotaLimits(limits map[string]float64) {
 		}
 	}
 	for _, sl := range s.slots {
-		if next := s.effectiveLimit(sl.key); next != sl.limitMbps() {
-			sl.setLimit(next)
-		}
+		s.applyLimit(sl)
 	}
 }
 
@@ -421,7 +464,8 @@ func (s *Scheduler) Update(nics []nics.Nic) {
 		if found == nil {
 			sl := &Slot{Name: n.Name, key: n.Name, weight: [2]float64{n.Weight, n.Weight}, present: true}
 			sl.addr.Store(na)
-			sl.setLimit(s.effectiveLimit(n.Name))
+			sl.phone.Store(n.Phone)
+			s.applyLimit(sl)
 			s.slots = append(s.slots, sl)
 			continue
 		}
@@ -432,6 +476,7 @@ func (s *Scheduler) Update(nics []nics.Nic) {
 			found.linkPrimed = false
 			found.linkRateIn, found.linkRateOut = 0, 0
 		}
+		found.phone.Store(n.Phone)
 		if !s.auto {
 			found.weight = [2]float64{n.Weight, n.Weight}
 		}
@@ -440,6 +485,11 @@ func (s *Scheduler) Update(nics []nics.Nic) {
 				found.state[f] = stateUnknown
 				found.probing[f] = nil
 				found.lastProbe[f], found.downUntil[f] = time.Time{}, time.Time{}
+				found.heard[f], found.timedOut[f] = time.Time{}, time.Time{}
+				found.suspect[f], found.probedSuspect[f], found.recheck[f] = false, false, false
+				found.suspectWait[f] = 0
+				found.rateIn[f], found.rateOut[f] = 0, 0
+				found.lastIn[f], found.lastOut[f] = found.bytesIn[f].Load(), found.bytesOut[f].Load()
 				found.peak[f] = 0
 				found.rttOK[f] = false
 				found.rttEWMA[f], found.jitterEWMA[f], found.lastRTT[f] = 0, 0, 0
@@ -465,8 +515,15 @@ func (s *Scheduler) Update(nics []nics.Nic) {
 // A NIC counts as measured once it has carried this much (bytes/s, about 0.4 Mbit/s).
 const minMeasuredPeak = 50_000
 
+// The lowest automatic weight. Throughput only shows what a link was asked for: a link that carried
+// web pages while another carried a download looks 100x slower without being so. At 0.5 the
+// "slower" link still gets every third new flow, so a wrong estimate is corrected by real traffic
+// within seconds. (At 0.05 it needed twenty busy flows on the other link, which in practice meant
+// never: one unlucky early sample switched a link off for good, until merging was paused.)
+const minWeight = 0.5
+
 // Tick samples flow activity and throughput per family. Automatic weights follow
-// smoothed capacity estimates (floored at 0.05). Until all links are measured,
+// smoothed capacity estimates (floored at minWeight). Until all links are measured,
 // weights stay equal. Quiet links retain capacity, while stale low estimates
 // recover up to half the best link's capacity so they can be measured again.
 func (s *Scheduler) Tick(dt time.Duration) {
@@ -494,6 +551,23 @@ func (s *Scheduler) Tick(dt time.Duration) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.now()
+	for _, app := range s.apps {
+		app.playing = nil
+	}
+	for _, sl := range s.slots {
+		sl.gameActive = false
+		for _, f := range []Family{Fam4, Fam6} {
+			for u := range sl.udpFlows[f] {
+				if u.isGameLike(now) {
+					sl.gameActive = true
+					if app := s.apps[u.appPort]; app != nil {
+						app.playing = sl
+					}
+				}
+			}
+		}
+	}
 	sec := dt.Seconds()
 	for i, sl := range slots {
 		if sl.addr.Load() != samples[i].addr {
@@ -514,6 +588,8 @@ func (s *Scheduler) Tick(dt time.Duration) {
 		var maxPeak float64
 		live, measured := 0, true
 		idle := map[*Slot]bool{}
+		// How many flows each link is moving data on, and the average over the live links.
+		var busySum, busyN int64
 		for _, sl := range s.slots {
 			for a := range sl.flows[f] {
 				n := a.bytes.Load()
@@ -524,12 +600,27 @@ func (s *Scheduler) Tick(dt time.Duration) {
 				}
 				a.last = n
 			}
+			if sl.present && sl.ip(f) != nil {
+				busySum += sl.busy(f)
+				busyN++
+			}
+		}
+		for _, sl := range s.slots {
 			in, out := sl.bytesIn[f].Load(), sl.bytesOut[f].Load()
 			sl.rateIn[f] = float64(in-sl.lastIn[f]) / sec
 			sl.rateOut[f] = float64(out-sl.lastOut[f]) / sec
+			if in != sl.lastIn[f] {
+				sl.heard[f] = now
+			}
 			sl.lastIn[f], sl.lastOut[f] = in, out
 			r := sl.rateIn[f] + sl.rateOut[f]
-			if r >= minMeasuredPeak && r >= 0.05*sl.peak[f] {
+			// A link that was given fewer busy flows than the others only shows what those flows
+			// asked for, not what the link can do. Letting that lower its estimate starves it: a lower
+			// weight brings fewer flows, which keep the estimate low, for good. So a falling sample only
+			// counts on a link carrying at least its share; a rising one always does (a link can't move
+			// more than it can carry).
+			fairShare := busyN == 0 || sl.busy(f)*busyN >= busySum
+			if r >= minMeasuredPeak && r >= 0.05*sl.peak[f] && (r >= sl.peak[f] || fairShare) {
 				if sl.peak[f] == 0 {
 					sl.peak[f] = r
 				} else {
@@ -544,6 +635,7 @@ func (s *Scheduler) Tick(dt time.Duration) {
 			} else {
 				idle[sl] = true
 			}
+			sl.capPeak(f)
 			if !sl.present || sl.ip(f) == nil {
 				continue
 			}
@@ -555,6 +647,7 @@ func (s *Scheduler) Tick(dt time.Duration) {
 		for sl := range idle {
 			if sl.present && sl.ip(f) != nil && sl.peak[f] > 0 {
 				sl.peak[f] = math.Min(sl.peak[f]*1.03, math.Max(sl.peak[f], 0.5*maxPeak))
+				sl.capPeak(f)
 			}
 		}
 		for _, sl := range s.slots {
@@ -572,9 +665,27 @@ func (s *Scheduler) Tick(dt time.Duration) {
 			if live < 2 || !measured {
 				sl.weight[f] = 1
 			} else {
-				sl.weight[f] = math.Max(0.05, sl.peak[f]/maxPeak)
+				floor := minWeight
+				if lim := sl.limitMbps(); lim > 0 { // slow because capped: the floor must not lift it
+					floor = math.Max(0.05, math.Min(minWeight, lim*bytesPerMbit/maxPeak))
+				}
+				sl.weight[f] = math.Max(floor, sl.peak[f]/maxPeak)
 			}
 		}
+	}
+	for _, sl := range s.slots {
+		s.cool(sl, dt)
+	}
+}
+
+// capPeak keeps a capped link's estimate at its cap, and a cooling phone's at the cool rate (cool
+// installs it as the cap). The link can't carry more, yet its estimate would creep up: its low
+// weight gives it fewer busy flows than the others, so its falling samples are set aside (see
+// fairShare), and each one set aside lets the idle recovery raise the estimate by 3%, until the
+// capped link got a third of the new flows and each of them crawled. The caller holds s.mu.
+func (sl *Slot) capPeak(f Family) {
+	if lim := sl.limitMbps(); lim > 0 {
+		sl.peak[f] = math.Min(sl.peak[f], lim*bytesPerMbit)
 	}
 }
 
@@ -591,10 +702,18 @@ func (s *Scheduler) AcquireFor(f Family, skip map[string]struct{}) *Slot {
 // allowed set means every adapter. It backs per-application adapter pinning: the caller
 // offers the preferred adapter first, then any configured fallback.
 func (s *Scheduler) AcquireForAllowed(f Family, allowed, skip map[string]struct{}) *Slot {
-	return s.acquireFor(f, allowed, skip, false, false)
+	return s.acquireFor(f, allowed, skip, false, false, 0)
 }
 
-func (s *Scheduler) acquireFor(f Family, allowed, skip map[string]struct{}, requireUsable, fastest bool) *Slot {
+// AcquireUDP is AcquireFor for a new UDP socket of the application whose own port is appPort.
+// In Game Mode, while that application plays a game or call on one link, its new sockets stay on
+// that link: they are the same game reaching a new peer, relay or voice server, which would
+// otherwise go out through another link with another public address and latency.
+func (s *Scheduler) AcquireUDP(f Family, skip map[string]struct{}, appPort uint16) *Slot {
+	return s.acquireFor(f, nil, skip, false, false, appPort)
+}
+
+func (s *Scheduler) acquireFor(f Family, allowed, skip map[string]struct{}, requireUsable, fastest bool, appPort uint16) *Slot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
@@ -663,29 +782,44 @@ func (s *Scheduler) acquireFor(f Family, allowed, skip map[string]struct{}, requ
 		best.total.Add(1)
 		return best
 	}
-	// Random start so ties don't resonate with the arrival pattern (a rotating counter can
-	// lock onto e.g. "every third flow is a short DNS-like one" and starve an adapter).
-	start := rand.IntN(len(pool))
 	var best *Slot
-	bestScore := math.Inf(1)
-	for i := range pool {
-		sl := pool[(start+i)%len(pool)]
-		load := sl.actF[f].Load()
-		if s.auto {
-			load = sl.busy(f)
+	if s.gameMode && !fastest && appPort != 0 {
+		if app := s.apps[appPort]; app != nil && slices.Contains(pool, app.playing) {
+			best = app.playing // the game's own new socket: stay with the game
 		}
-		score := float64(load+1) / sl.weight[f]
-		if s.latencyAware && sl.rttOK[f] {
-			// One flow-equivalent per 20 ms of smoothed RTT, plus half weight for jitter:
-			// latency-sensitive flows avoid a congested cellular link without starving it
-			// when it is genuinely the only low-load option.
-			score += (sl.rttEWMA[f] + 0.5*sl.jitterEWMA[f]) / 20
+	}
+	if best == nil {
+		if s.gameMode && !fastest { // keep new flows off a link with a game or call, if another can take them
+			if free := slices.DeleteFunc(slices.Clone(pool), func(sl *Slot) bool { return sl.gameActive }); len(free) > 0 {
+				pool = free
+			}
 		}
-		if fastest {
-			score = sl.rttEWMA[f]
+		if !fastest {
+			pool = s.standby(pool, f)
 		}
-		if best == nil || score < bestScore {
-			best, bestScore = sl, score
+		// Random start so ties don't resonate with the arrival pattern (a rotating counter can
+		// lock onto e.g. "every third flow is a short DNS-like one" and starve an adapter).
+		start := rand.IntN(len(pool))
+		bestScore := math.Inf(1)
+		for i := range pool {
+			sl := pool[(start+i)%len(pool)]
+			load := sl.actF[f].Load()
+			if s.auto {
+				load = sl.busy(f)
+			}
+			score := float64(load+1) / sl.weight[f]
+			if s.latencyAware && sl.rttOK[f] {
+				// One flow-equivalent per 20 ms of smoothed RTT, plus half weight for jitter:
+				// latency-sensitive flows avoid a congested cellular link without starving it
+				// when it is genuinely the only low-load option.
+				score += (sl.rttEWMA[f] + 0.5*sl.jitterEWMA[f]) / 20
+			}
+			if fastest {
+				score = sl.rttEWMA[f]
+			}
+			if best == nil || score < bestScore {
+				best, bestScore = sl, score
+			}
 		}
 	}
 	best.active.Add(1)
@@ -733,16 +867,53 @@ func (s *Scheduler) ReleaseFor(sl *Slot, f Family) {
 	sl.actF[f].Add(-1)
 }
 
-// SetState records a probe result. A passing probe also clears any link-error cooldown.
+// SetState records a probe result. A passing probe also clears any link-error cooldown. A failed
+// one is set aside while the link is busy, as a full link answers too late to pass the probe, and
+// the link is probed again soon (a phone's next probe would otherwise be minutes away).
+//
+// Data in the probed family proves that family works. Data in the other family only shows that
+// the link is full, so it vouches for this family only until a real connection in it times out
+// as well: IPv6 can stop routing while IPv4 is busy, and every new IPv6 flow sent there would
+// wait for the connect timeout.
 func (s *Scheduler) SetState(sl *Slot, f Family, up bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if up {
+	s.setStateLocked(sl, f, up)
+}
+
+func (s *Scheduler) setStateLocked(sl *Slot, f Family, up bool) {
+	switch {
+	case up:
 		sl.state[f] = stateUp
 		sl.downUntil[f] = time.Time{}
-	} else {
+		sl.suspectResult(f, true)
+	case sl.busyCarrying() && (sl.carrying(f) || s.now().Sub(sl.timedOut[f]) >= timedOutMemory):
+		sl.recheck[f] = true
+		sl.probedSuspect[f] = false // says nothing either way
+	default:
 		sl.state[f] = stateDown
+		sl.suspectResult(f, false)
 	}
+}
+
+// timedOutMemory is how long a timed-out connection counts against its family's next probe: long
+// enough to reach it, as Suspect brings that probe within probeEveryUp.
+const timedOutMemory = 2 * probeEveryUp
+
+// busyCarrying reports whether net-merge is moving real data over the link: receiving it, or
+// sending it while the acknowledgements come back (about 1% or more, from the OS's counters).
+// Apps that bypass net-merge are not counted, as the OS's counters alone also include LAN traffic.
+// The caller holds Scheduler.mu.
+func (sl *Slot) busyCarrying() bool {
+	in := sl.rateIn[Fam4] + sl.rateIn[Fam6]
+	out := sl.rateOut[Fam4] + sl.rateOut[Fam6]
+	return in >= minMeasuredPeak || out >= minMeasuredPeak && sl.linkRateIn >= out/100
+}
+
+// carrying is busyCarrying for one address family. The OS's counters behind the acknowledgement
+// check don't tell the families apart. The caller holds Scheduler.mu.
+func (sl *Slot) carrying(f Family) bool {
+	return sl.rateIn[f] >= minMeasuredPeak || sl.rateOut[f] >= minMeasuredPeak && sl.linkRateIn >= sl.rateOut[f]/100
 }
 
 // Fail sidelines a NIC whose link itself is broken (for one address family).
@@ -770,7 +941,10 @@ func (s *Scheduler) Snapshot() []SlotStats {
 			LinkIn: sl.linkRateIn, LinkOut: sl.linkRateOut,
 			LinkBytesIn: sl.linkIn, LinkBytesOut: sl.linkOut,
 			Peak: sl.peak[Fam4], Peak6: sl.peak[Fam6],
-			LimitMbps: sl.limitMbps(),
+			LimitMbps: s.effectiveLimit(sl.key), Phone: sl.phone.Load(),
+		}
+		if sl.cooling && (st.LimitMbps <= 0 || s.coolMbps < st.LimitMbps) {
+			st.CoolMbps = s.coolMbps
 		}
 		if sl.rttOK[Fam4] {
 			st.LatencyMs = sl.rttEWMA[Fam4]
