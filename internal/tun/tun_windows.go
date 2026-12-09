@@ -20,13 +20,16 @@ import (
 	"netpilot/internal/nics"
 )
 
-const openHint = "needs admin and wintun.dll next to net-merge.exe"
+// Both callers already run elevated and have checked wintun.dll (platform.CheckDriver), so a failure
+// here is Windows failing to set up the adapter (#99, #108).
+const openHint = "Windows could not create the virtual adapter, see Troubleshooting at github.com/net-merge/net-merge"
 
 // routes4 as `route` wants them: destination and mask.
 var routes4win = [][2]string{{"0.0.0.0", "128.0.0.0"}, {"128.0.0.0", "128.0.0.0"}}
 
 func init() {
 	staleHook = restoreStrongHost
+	prepareHook = ensureNetSetup
 	wun.WintunTunnelType = "net-merge"
 	// A fixed GUID keeps one Windows network profile instead of a new "Unidentified network" per run.
 	if g, err := windows.GUIDFromString("{3f0d5a7e-9b1c-4e52-8a47-1c6b2d9e5f30}"); err == nil {
