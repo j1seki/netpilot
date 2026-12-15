@@ -1,164 +1,53 @@
-import { useEffect, useRef } from 'react';
+import { useId } from 'react';
+import type { TrafficSample } from '../api/telemetry';
+import { formatProcessRate } from '../processes';
 
-export type TrafficPoint = { rx: number; tx: number };
+const width = 500;
+const bottom = 100;
 
-function drawSeries(
-  ctx: CanvasRenderingContext2D,
-  points: TrafficPoint[],
-  direction: keyof TrafficPoint,
-  color: string,
-  capacity: number,
-  width: number,
-  height: number,
-) {
-  if (!points.length) return;
+export function SimpleTrafficChart({ samples, routed }: { samples: TrafficSample[]; routed: boolean }) {
+  const id = useId().replace(/:/g, '');
+  const series = samples.map(sample => ({ at: sample.at, ...(routed ? sample.routed : sample.host) }));
+  const last = series[series.length - 1];
+  if (!last) return <div className="simple-chart-empty">Waiting for traffic samples…</div>;
 
-  const inset = 4;
-  const bottom = height - inset;
-  const step = (width - inset * 2) / (capacity - 1);
-  const positions = points.map((point, index) => ({
-    x: inset + (capacity - points.length + index) * step,
-    y: bottom - point[direction] * (height - inset * 2),
-  }));
-  const first = positions[0];
-  const last = positions[positions.length - 1];
-  const line = new Path2D();
-  line.moveTo(first.x, first.y);
-  for (let i = 1; i < positions.length - 1; i++) {
-    const point = positions[i];
-    const next = positions[i + 1];
-    line.quadraticCurveTo(point.x, point.y, (point.x + next.x) / 2, (point.y + next.y) / 2);
-  }
-  line.lineTo(last.x, last.y);
+  const peak = Math.max(...series.map(p => Math.max(p.rx, p.tx)));
+  const scale = peak || 1;
+  const span = Math.max(5000, last.at - series[0].at);
+  const x = (at: number) => width * (1 - (last.at - at) / span);
+  const y = (value: number) => bottom - 94 * value / scale;
+  const firstX = x(series[0].at);
+  const duration = Math.round((last.at - series[0].at) / 1000);
+  const caption = duration ? `Last ${duration} s` : 'First sample';
 
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1.6;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  if (direction === 'rx' && positions.length > 1) {
-    const area = new Path2D(line);
-    area.lineTo(last.x, bottom);
-    area.lineTo(first.x, bottom);
-    area.closePath();
-    const gradient = ctx.createLinearGradient(0, inset, 0, bottom);
-    gradient.addColorStop(0, color);
-    gradient.addColorStop(1, 'transparent');
-    ctx.globalAlpha = 0.2;
-    ctx.fillStyle = gradient;
-    ctx.fill(area);
-    ctx.globalAlpha = 1;
-  }
-
-  ctx.stroke(line);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(last.x, last.y, 4, 0, Math.PI * 2);
-  ctx.globalAlpha = 0.2;
-  ctx.fill();
-  ctx.globalAlpha = 1;
-  ctx.beginPath();
-  ctx.arc(last.x, last.y, 2.4, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-export function SimpleTrafficChart({ samples, capacity }: { samples: TrafficPoint[]; capacity: number }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const displayed = useRef<TrafficPoint[]>([]);
-  const paint = useRef<() => void>(() => {});
-  const animate = useRef(0);
-  const target = useRef<TrafficPoint[]>([]);
-
-  useEffect(() => {
-    const element = canvas.current;
-    const ctx = element?.getContext('2d');
-    if (!element || !ctx) return;
-
-    const theme = window.matchMedia('(prefers-color-scheme: dark)');
-    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let width = 0;
-    let height = 0;
-    let download = '';
-    let upload = '';
-
-    paint.current = () => {
-      ctx.clearRect(0, 0, width, height);
-      if (width < 8 || height < 8) return;
-      drawSeries(ctx, displayed.current, 'rx', download, capacity, width, height);
-      drawSeries(ctx, displayed.current, 'tx', upload, capacity, width, height);
-    };
-
-    const resize = () => {
-      const scale = Math.min(window.devicePixelRatio || 1, 2);
-      width = element.clientWidth;
-      height = element.clientHeight;
-      const pixelWidth = Math.round(width * scale);
-      const pixelHeight = Math.round(height * scale);
-      if (element.width !== pixelWidth) element.width = pixelWidth;
-      if (element.height !== pixelHeight) element.height = pixelHeight;
-      ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      paint.current();
-    };
-    const applyPalette = () => {
-      const style = getComputedStyle(element);
-      download = style.getPropertyValue('--text-info').trim();
-      upload = style.getPropertyValue('--accent-warning').trim();
-      paint.current();
-    };
-    const applyMotionPreference = () => {
-      if (!motion.matches) return;
-      cancelAnimationFrame(animate.current);
-      displayed.current = target.current;
-      paint.current();
-    };
-
-    applyPalette();
-    resize();
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(resize);
-    observer?.observe(element);
-    window.addEventListener('resize', resize);
-    // Older WKWebView versions implement the original media query listener API.
-    theme.addListener(applyPalette);
-    motion.addListener(applyMotionPreference);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', resize);
-      theme.removeListener(applyPalette);
-      motion.removeListener(applyMotionPreference);
-      cancelAnimationFrame(animate.current);
-    };
-  }, [capacity]);
-
-  useEffect(() => {
-    cancelAnimationFrame(animate.current);
-    const maximum = Math.max(0.001, ...samples.map(point => Math.max(point.rx, point.tx)));
-    const next = samples.map(point => ({ rx: point.rx / maximum, tx: point.tx / maximum }));
-    const previous = displayed.current;
-    target.current = next;
-
-    if (previous.length === next.length && next.every((point, i) => point.rx === previous[i].rx && point.tx === previous[i].tx)) return;
-    if (!previous.length || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      displayed.current = next;
-      paint.current();
-      return;
-    }
-
-    const started = performance.now();
-    const drawFrame = (now: number) => {
-      const progress = Math.min(1, (now - started) / 440);
-      const eased = 1 - (1 - progress) ** 3;
-      displayed.current = next.map((point, index) => {
-        const from = previous[index + previous.length - next.length] ?? previous[0];
-        return {
-          rx: from.rx + (point.rx - from.rx) * eased,
-          tx: from.tx + (point.tx - from.tx) * eased,
-        };
-      });
-      paint.current();
-      if (progress < 1) animate.current = requestAnimationFrame(drawFrame);
-    };
-    animate.current = requestAnimationFrame(drawFrame);
-    return () => cancelAnimationFrame(animate.current);
-  }, [samples]);
-
-  return <canvas ref={canvas} className="simple-chart" aria-hidden="true" />;
+  return <>
+    <svg className="simple-chart" viewBox={`0 0 ${width} 104`} preserveAspectRatio="none" role="img"
+      aria-label={`${caption}. Peak rate ${formatProcessRate(peak)}. Download ${formatProcessRate(last.rx)}, upload ${formatProcessRate(last.tx)}.`}>
+      {(['rx', 'tx'] as const).map(direction => {
+        const color = direction === 'rx' ? 'var(--text-info)' : 'var(--accent-warning)';
+        const gradient = `${id}-area-${direction}`;
+        let path = `M${firstX} ${y(series[0][direction])}`;
+        for (let i = 1; i < series.length; i++) {
+          const prev = series[i - 1];
+          const point = series[i];
+          const mid = (x(prev.at) + x(point.at)) / 2;
+          path += ` C${mid} ${y(prev[direction])} ${mid} ${y(point[direction])} ${x(point.at)} ${y(point[direction])}`;
+        }
+        return <g key={direction}>
+          <defs>
+            <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0" stopColor={color} stopOpacity=".2" />
+              <stop offset="1" stopColor={color} stopOpacity=".02" />
+            </linearGradient>
+          </defs>
+          <path d={`${path} L${width} ${bottom} L${firstX} ${bottom} Z`} fill={`url(#${gradient})`} />
+          <path d={path} fill="none" stroke={color} strokeWidth="1.8" vectorEffect="non-scaling-stroke" />
+          <circle cx={width} cy={y(last[direction])} r="3" fill={color} />
+        </g>;
+      })}
+    </svg>
+    <div className="simple-chart-caption"><span>{caption}</span>
+      <span>{peak ? `Peak · ${formatProcessRate(peak)}` : 'No traffic measured'}</span>
+    </div>
+  </>;
 }

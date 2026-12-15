@@ -1,12 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   api,
   BrandingInfo,
-  InterfaceInfo,
-  NetMergeStatus,
-  subscribeTelemetry,
+
   engineVersionLabel,
 } from './api/wails';
+import { useTelemetry } from './api/telemetry';
+import { formatProcessRate } from './processes';
 import { listenForDesktopTests } from './desktopTests';
 import { NotificationBanner } from './components/Notifications';
 import { Sparkline } from './components/Charts';
@@ -74,12 +74,9 @@ export const App: React.FC = () => {
   const [view, setView] = useState(initialView);
   const [advancedMounted, setAdvancedMounted] = useState(() => view === 'advanced');
   const [branding, setBranding] = useState<BrandingInfo | null>(null);
-  const [interfaces, setInterfaces] = useState<InterfaceInfo[]>([]);
-  const [interfacesLoaded, setInterfacesLoaded] = useState(false);
-  const [interfacesError, setInterfacesError] = useState('');
-  const [netMergeStatus, setNetMergeStatus] = useState<NetMergeStatus | null>(null);
-  const [statusError, setStatusError] = useState('');
-  const statusRequest = useRef(0);
+  const telemetry = useTelemetry();
+  const { status: netMergeStatus, history, dryRun } = telemetry;
+  const advancedContent = useRef<HTMLElement>(null);
   const [visitedTabs, setVisitedTabs] = useState<Record<MainTab, boolean>>({
     dashboard: startTab === 'dashboard',
     netmerge: startTab === 'netmerge',
@@ -91,64 +88,14 @@ export const App: React.FC = () => {
     connectivity: startTab === 'connectivity',
   });
 
-  // Real aggregate rolling history for top-bar sparkline
-  const [globalRxHist, setGlobalRxHist] = useState<number[]>([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-
-  const refreshStatus = useCallback(async () => {
-    const request = ++statusRequest.current;
-    try {
-      const status = await api.getNetMergeStatus();
-      if (request === statusRequest.current) {
-        setNetMergeStatus(status);
-        setStatusError('');
-      }
-    } catch (error) {
-      if (request === statusRequest.current) setStatusError(error instanceof Error ? error.message : String(error));
-    }
-  }, []);
-
   useEffect(() => {
     let disposed = false;
     api.getBranding().then(result => { if (!disposed) setBranding(result); }).catch(() => {});
-    const loadHeaderData = () => {
-      void refreshStatus();
-      api.getInterfaces().then(result => { if (!disposed) receiveInterfaces(result); }).catch(() => {
-        if (!disposed) setInterfacesError('Could not read network connections.');
-      });
-    };
-    loadHeaderData();
-    const interval = setInterval(loadHeaderData, 2500);
-    return () => {
-      disposed = true;
-      ++statusRequest.current;
-      clearInterval(interval);
-    };
-  }, [refreshStatus]);
-
-  function receiveInterfaces(next: InterfaceInfo[]) {
-    setInterfaces(next);
-    setInterfacesLoaded(true);
-    setInterfacesError('');
-    const totalRx = next.reduce((acc, i) => acc + (i.rxMbps || 0), 0);
-    setGlobalRxHist(prev => [...prev.slice(1), totalRx]);
-  }
-
-  // Live telemetry from the backend's Server-Sent Events stream. The polling effect above
-  // is a fallback for environments where EventSource cannot reach /api/events.
-  useEffect(() => {
-    return subscribeTelemetry(payload => {
-      if (payload.interfaces) {
-        receiveInterfaces(payload.interfaces);
-      }
-      if (payload.netMerge) {
-        ++statusRequest.current;
-        setNetMergeStatus(payload.netMerge);
-        setStatusError('');
-      }
-    });
+    return () => { disposed = true; };
   }, []);
 
   const switchTab = (tab: MainTab) => {
+    if (tab !== currentTab) advancedContent.current?.scrollTo(0, 0);
     setCurrentTab(tab);
     setVisitedTabs(prev => ({ ...prev, [tab]: true }));
   };
@@ -171,14 +118,12 @@ export const App: React.FC = () => {
     </div>
   );
 
-  const totalRx = interfaces.reduce((acc, i) => acc + (i.rxMbps || 0), 0);
-  const totalTx = interfaces.reduce((acc, i) => acc + (i.txMbps || 0), 0);
-  const activeRxStr = totalRx >= 1 ? `${totalRx.toFixed(2)} Mbps` : `${(totalRx * 1000).toFixed(0)} Kbps`;
-  const activeTxStr = totalTx >= 1 ? `${totalTx.toFixed(2)} Mbps` : `${(totalTx * 1000).toFixed(0)} Kbps`;
-
+  const current = history[history.length - 1]?.host;
   const isMergeRunning = netMergeStatus?.isRunning ?? false;
   const routingMode = netMergeStatus?.routingMode || netMergeStatus?.config?.routingMode || 'speed';
-  const defaultAdapter = isMergeRunning ? 'net-merge' : 'System Default';
+  const statusText = telemetry.error ? 'Status unavailable' : !netMergeStatus ? 'Checking status…'
+    : isMergeRunning ? 'Net-Merge active' : netMergeStatus.socksRunning ? 'SOCKS5 active'
+    : dryRun ? 'Dry-Run' : 'Standby · System Default';
 
   const navItems: { id: MainTab; label: string; icon: React.ReactNode }[] = [
     { id: 'dashboard', label: 'Systems', icon: <LayoutDashboard size={13} /> },
@@ -193,108 +138,33 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      <NotificationBanner />
-      <header className="app-header" style={{
-        backgroundColor: 'var(--bg-header)',
-        borderBottom: '1px solid var(--border-color)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        userSelect: 'none',
-      }}>
-        {/* Left: Brand Identity + Default Adapter Status Pill */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{
-            width: '30px',
-            height: '30px',
-            borderRadius: '7px',
-            backgroundColor: isMergeRunning ? 'rgba(16, 185, 129, 0.14)' : 'var(--bg-tertiary)',
-            border: `1px solid ${isMergeRunning ? 'rgba(16, 185, 129, 0.4)' : 'var(--border-control)'}`,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}>
-            <GitMerge size={16} color={isMergeRunning ? 'var(--accent-primary)' : 'var(--text-secondary)'} />
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div>
-              <div className="app-brand-status" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-                  {branding?.name || 'NetPilot'}
-                </span>
-
-                {/* Active Adapter / Standby Badge */}
-                <span style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  fontSize: '10.5px',
-                  fontWeight: 600,
-                  padding: '2px 8px',
-                  borderRadius: '999px',
-                  backgroundColor: isMergeRunning ? 'rgba(16, 185, 129, 0.12)' : 'rgba(113, 113, 122, 0.14)',
-                  color: isMergeRunning ? 'var(--text-success)' : 'var(--text-secondary)',
-                  border: `1px solid ${isMergeRunning ? 'rgba(16, 185, 129, 0.3)' : 'var(--border-control)'}`,
-                }}>
-                  <span className={`beszel-dot ${isMergeRunning ? 'online' : 'standby'}`} style={{ width: '6px', height: '6px' }} />
-                  <span>{isMergeRunning ? `Adapter: ${defaultAdapter}` : 'Standby · System Default'}</span>
-                </span>
-
-                {/* Mode Badge when Active */}
-                {isMergeRunning && (
-                  <span style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    fontSize: '10px',
-                    fontWeight: 600,
-                    padding: '2px 7px',
-                    borderRadius: '999px',
-                    backgroundColor: routingMode === 'backup' ? 'rgba(245, 158, 11, 0.12)' : 'rgba(56, 189, 248, 0.12)',
-                    color: routingMode === 'backup' ? 'var(--text-warning)' : 'var(--text-info)',
-                    border: `1px solid ${routingMode === 'backup' ? 'rgba(245, 158, 11, 0.28)' : 'rgba(56, 189, 248, 0.28)'}`,
-                  }}>
-                    {routingMode === 'backup' ? <ShieldAlert size={10} /> : <Zap size={10} />}
-                    <span>{routingMode === 'backup' ? 'BACKUP FAILOVER' : 'SPEED MERGE'}</span>
-                  </span>
-                )}
-              </div>
-              <div className="engine-version">{engineVersionLabel(netMergeStatus)}</div>
+      <NotificationBanner latest={telemetry.data?.notification} />
+      <header className="app-header">
+        <div className="app-brand">
+          <span aria-hidden="true" className="app-brand-icon"><GitMerge size={18} /></span>
+          <div>
+            <div className="app-brand-status">
+              <strong>{branding?.name || 'NetPilot'}</strong>
+              <span className={`status-pill ${telemetry.error ? 'fail' : isMergeRunning ? 'pass' : 'blocked'}`}>
+                <span className={`beszel-dot ${isMergeRunning && !telemetry.error ? 'online' : 'standby'}`} />
+                {statusText}
+              </span>
+              {isMergeRunning && !telemetry.error && <span className="app-routing-mode">
+                {routingMode === 'backup' ? <ShieldAlert size={12} /> : <Zap size={12} />}
+                {routingMode === 'backup' ? 'Backup' : 'Speed'}
+              </span>}
             </div>
+            <div className="engine-version">{engineVersionLabel(netMergeStatus)}</div>
           </div>
         </div>
-
-        {/* Center: Live host bandwidth */}
-        <div className="app-bandwidth">
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '14px',
-            backgroundColor: 'var(--bg-card)',
-            border: '1px solid var(--border-color)',
-            borderRadius: '7px',
-            padding: '4px 12px',
-          }}>
-            <div style={{ width: '88px', height: '20px' }}>
-              <Sparkline data={globalRxHist} color={isMergeRunning ? 'var(--accent-primary)' : 'var(--text-info)'} width={88} height={20} />
-            </div>
-
-            <div className="font-mono" style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '11.5px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--text-info)', fontWeight: 600 }}>
-                <ArrowDown size={12} />
-                <span className="app-bandwidth-rate">{activeRxStr}</span>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--accent-warning)', fontWeight: 600 }}>
-                <ArrowUp size={12} />
-                <span className="app-bandwidth-rate">{activeTxStr}</span>
-              </div>
-            </div>
+        <div className="app-bandwidth font-mono" aria-label="Adapter traffic">
+          <div className="app-trend" aria-hidden="true">
+            <Sparkline data={history.slice(-22).map(point => point.host.rx)} color="var(--text-info)" width={82} height={20} />
           </div>
+          <span className="app-bandwidth-rate" aria-label="Download"><ArrowDown size={13} />{formatProcessRate(current?.rx)}</span>
+          <span className="app-bandwidth-rate" aria-label="Upload"><ArrowUp size={13} />{formatProcessRate(current?.tx)}</span>
         </div>
-
-        {/* Navigation */}
+        {viewSwitch}
         {view === 'advanced' && <nav className="app-nav" aria-label="Main navigation">
           {navItems.map(item => {
             const active = currentTab === item.id;
@@ -312,54 +182,46 @@ export const App: React.FC = () => {
             );
           })}
         </nav>}
-        {viewSwitch}
       </header>
+      {telemetry.error && <div className="status-error" role="alert">{telemetry.error} Displayed values may be out of date.</div>}
 
-      {view === 'simple' && <SimpleView
-        interfaces={interfaces}
-        interfacesLoaded={interfacesLoaded}
-        interfacesError={interfacesError}
-        status={netMergeStatus}
-        statusError={statusError}
-        refreshStatus={refreshStatus}
-        openAdvanced={openAdvanced}
-      />}
-      {advancedMounted && <main className="app-content" hidden={view !== 'advanced'}>
-        <div style={{ display: currentTab === 'dashboard' ? 'block' : 'none' }}>
+      {view === 'simple' && <SimpleView telemetry={telemetry} openAdvanced={openAdvanced} />}
+      {advancedMounted && <main ref={advancedContent} className="app-content" hidden={view !== 'advanced'}>
+        {visitedTabs.dashboard && <div hidden={currentTab !== 'dashboard'}>
           <DashboardView active={view === 'advanced' && currentTab === 'dashboard'} />
-        </div>
+        </div>}
         {visitedTabs.netmerge && (
-          <div style={{ display: currentTab === 'netmerge' ? 'block' : 'none' }}>
+          <div hidden={currentTab !== 'netmerge'}>
             <NetMergeView active={view === 'advanced' && currentTab === 'netmerge'} />
           </div>
         )}
         {visitedTabs.connectivity && (
-          <div style={{ display: currentTab === 'connectivity' ? 'block' : 'none' }}>
+          <div hidden={currentTab !== 'connectivity'}>
             <ConnectivityView active={view === 'advanced' && currentTab === 'connectivity'} initialTTL={openTTL} />
           </div>
         )}
         {visitedTabs.rules && (
-          <div style={{ display: currentTab === 'rules' ? 'block' : 'none' }}>
-            <RoutingRules active={currentTab === 'rules'} goToProcesses={() => switchTab('dashboard')} />
+          <div hidden={currentTab !== 'rules'}>
+            <RoutingRules active={view === 'advanced' && currentTab === 'rules'} goToProcesses={() => switchTab('dashboard')} />
           </div>
         )}
         {visitedTabs.usage && (
-          <div style={{ display: currentTab === 'usage' ? 'block' : 'none' }}>
+          <div hidden={currentTab !== 'usage'}>
             <Analytics active={view === 'advanced' && currentTab === 'usage'} />
           </div>
         )}
         {visitedTabs.tools && (
-          <div style={{ display: currentTab === 'tools' ? 'block' : 'none' }}>
+          <div hidden={currentTab !== 'tools'}>
             <Tools />
           </div>
         )}
         {visitedTabs['test-suite'] && (
-          <div style={{ display: currentTab === 'test-suite' ? 'block' : 'none' }}>
+          <div hidden={currentTab !== 'test-suite'}>
             <TestDebug />
           </div>
         )}
         {visitedTabs.settings && (
-          <div style={{ display: currentTab === 'settings' ? 'block' : 'none' }}>
+          <div hidden={currentTab !== 'settings'}>
             <Settings />
           </div>
         )}

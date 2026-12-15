@@ -5,6 +5,7 @@
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light;
+    --card-shadow: 0 2px 5px rgba(25, 54, 75, .05);
     --bg-primary: #f1f4f7;
     --bg-secondary: #f5f7fa;
     --bg-card: #ffffff;

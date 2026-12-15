@@ -2030,10 +2030,23 @@ func (s *NetPilotService) notifyLinkEvents() {
 // -----------------------------------------
 
 type telemetryPayload struct {
-	At         time.Time           `json:"at"`
-	Interfaces []InterfaceInfo     `json:"interfaces"`
-	NetMerge   netmerge.StatusInfo `json:"netMerge"`
-	Hotspot    hotspotStatus       `json:"hotspot"`
+	At           time.Time           `json:"at"`
+	Interfaces   []InterfaceInfo     `json:"interfaces"`
+	NetMerge     netmerge.StatusInfo `json:"netMerge"`
+	Hotspot      hotspotStatus       `json:"hotspot"`
+	Mode         mode.State          `json:"mode"`
+	Notification *notificationEvent  `json:"notification,omitempty"`
+}
+
+func (s *NetPilotService) telemetry() telemetryPayload {
+	payload := telemetryPayload{At: time.Now().UTC(), Interfaces: s.GetInterfaces(), Mode: s.GetExecutionMode(), Notification: s.getNotifications().Latest}
+	if s.netmergeCtrl != nil {
+		payload.NetMerge, _ = s.netmergeCtrl.GetStatus()
+	}
+	s.hotspotMu.Lock()
+	payload.Hotspot = s.hotspot
+	s.hotspotMu.Unlock()
+	return payload
 }
 
 func (s *NetPilotService) serveEvents(w http.ResponseWriter, r *http.Request) {
@@ -2050,19 +2063,14 @@ func (s *NetPilotService) serveEvents(w http.ResponseWriter, r *http.Request) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
-		payload := telemetryPayload{At: time.Now().UTC(), Interfaces: s.GetInterfaces()}
-		if s.netmergeCtrl != nil {
-			if st, err := s.netmergeCtrl.GetStatus(); err == nil {
-				payload.NetMerge = st
-			}
+		b, err := json.Marshal(s.telemetry())
+		if err != nil {
+			return
 		}
-		s.hotspotMu.Lock()
-		payload.Hotspot = s.hotspot
-		s.hotspotMu.Unlock()
-		if b, err := json.Marshal(payload); err == nil {
-			_, _ = fmt.Fprintf(w, "event: telemetry\ndata: %s\n\n", b)
-			flusher.Flush()
+		if _, err := fmt.Fprintf(w, "event: telemetry\ndata: %s\n\n", b); err != nil {
+			return
 		}
+		flusher.Flush()
 		select {
 		case <-r.Context().Done():
 			return
@@ -2350,6 +2358,9 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			_ = json.NewEncoder(w).Encode(s.GetExecutionMode())
 		}
+
+	case path == "telemetry":
+		_ = json.NewEncoder(w).Encode(s.telemetry())
 
 	case path == "interfaces":
 		w.Header().Set("Cache-Control", "no-store")

@@ -543,47 +543,32 @@ export interface ConfigBundle {
   netMerge?: NetMergeConfig;
 }
 
-// Fetch from Wails backend HTTP router (/api/...) or local loopback daemon (http://127.0.0.1:4545/api/...)
+// The desktop asset server owns /api. Never replay a write after a
+// dropped response. It may already have changed routing or saved a file.
+async function requestApi(endpoint: string, options?: RequestInit): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/${endpoint}`, options);
+  } catch {
+    const retry = options?.method && options.method !== 'GET' ? ' Check the current state before retrying.' : '';
+    throw new Error(`Could not reach NetPilot for ${endpoint.split('?')[0]}.${retry}`);
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error || `NetPilot could not complete ${endpoint.split('?')[0]} (HTTP ${response.status}).`);
+  }
+  return response;
+}
+
 async function fetchApi<T>(endpoint: string, options?: RequestInit): Promise<T | null> {
-  const urls = [`/api/${endpoint}`, `http://127.0.0.1:4545/api/${endpoint}`];
-  let lastErr: Error | null = null;
-
-  for (const url of urls) {
-    try {
-      const res = await fetch(url, options);
-      if (res.ok) {
-        return await res.json() as T;
-      }
-      try {
-        const errBody = await res.json();
-        if (errBody && errBody.error) {
-          lastErr = new Error(errBody.error);
-          break;
-        }
-      } catch (_) {}
-    } catch (_) {
-      // Try next URL
-    }
-  }
-
-  if (lastErr) {
-    throw lastErr;
-  }
-
-  const w = (window as any).wails;
-  if (w?.Call?.ByName) {
-    try {
-      const parts = endpoint.split('?')[0];
-      const methodName = parts.charAt(0).toUpperCase() + parts.slice(1);
-      return await w.Call.ByName(`main.NetPilotService.${methodName}`) as T;
-    } catch (_) {}
-  }
-  throw new Error(`Backend unavailable for '${endpoint}' (no live data source; refusing to return dummy data)`);
+  const response = await requestApi(endpoint, options);
+  if (response.status === 204) return null;
+  return response.json() as Promise<T>;
 }
 
 function requireApi<T>(res: T | null, endpoint: string): T {
   if (res === null || res === undefined) {
-    throw new Error(`Backend returned no data for '${endpoint}' (refusing to return dummy data)`);
+    throw new Error(`NetPilot returned no data for ${endpoint}.`);
   }
   return res;
 }
@@ -696,9 +681,15 @@ export interface TelemetryPayload {
   interfaces: InterfaceInfo[];
   netMerge: NetMergeStatus;
   hotspot: HotspotState;
+  mode: ExecutionModeState;
+  notification?: NotificationStatus['latest'];
 }
 
 export const api = {
+  async getTelemetry(): Promise<TelemetryPayload> {
+    return requireApi(await fetchApi<TelemetryPayload>('telemetry'), 'telemetry');
+  },
+
   async getBranding(): Promise<BrandingInfo> {
     const res = await fetchApi<BrandingInfo>('branding');
     return requireApi(res, 'branding');
@@ -856,15 +847,7 @@ export const api = {
   },
 
   async exportDiagnosticReport(strictRedact: boolean): Promise<string> {
-    for (const prefix of ['/api', 'http://127.0.0.1:4545/api']) {
-      try {
-        const res = await fetch(`${prefix}/diagnostics?strict=${strictRedact}`);
-        if (res.ok) {
-          return await res.text();
-        }
-      } catch (_) {}
-    }
-    throw new Error('Backend unavailable for diagnostics export (refusing to return dummy data)');
+    return (await requestApi(`diagnostics?strict=${strictRedact}`)).text();
   },
 
   async getAdapterCaps(): Promise<AdapterCapRecord[]> {
@@ -906,15 +889,7 @@ export const api = {
 
   async exportMonthlyCsvText(month?: string): Promise<string> {
     const suffix = month ? `monthly-history/export?month=${encodeURIComponent(month)}` : 'monthly-history/export';
-    for (const prefix of ['/api', 'http://127.0.0.1:4545/api']) {
-      try {
-        const res = await fetch(`${prefix}/${suffix}`);
-        if (res.ok) {
-          return await res.text();
-        }
-      } catch (_) {}
-    }
-    throw new Error('Backend unavailable for monthly-history export (refusing to return dummy data)');
+    return (await requestApi(suffix)).text();
   },
 
   // Net-Merge Engine Integration
@@ -1306,45 +1281,24 @@ export const api = {
   },
 };
 
-// subscribeTelemetry opens the Server-Sent Events stream that pushes adapter and net-merge
-// state once per second. EventSource reconnects on its own; the returned function closes it.
-export function subscribeTelemetry(
-  onEvent: (payload: TelemetryPayload) => void,
-  onError?: (ev: Event) => void,
-): () => void {
-  if (typeof EventSource === 'undefined') {
+// Some embedded webviews buffer EventSource until the response finishes.
+// The consumer checks for fresh frames and uses the snapshot endpoint as needed.
+export function subscribeTelemetry(onEvent: (payload: TelemetryPayload) => void): () => void {
+  if (typeof EventSource === 'undefined') return () => {};
+  let stream: EventSource;
+  try {
+    stream = new EventSource('/api/events');
+  } catch {
     return () => {};
   }
-  let url = '/api/events';
-  let triedFallback = false;
-  let es: EventSource | null = null;
-  let closed = false;
-
-  const open = () => {
-    es = new EventSource(url);
-    es.addEventListener('telemetry', (ev) => {
-      try {
-        onEvent(JSON.parse((ev as MessageEvent).data) as TelemetryPayload);
-      } catch (_) {
-        // Ignore a malformed frame; the next one arrives in a second.
-      }
-    });
-    es.onerror = (ev) => {
-      if (closed) return;
-      if (!triedFallback) {
-        triedFallback = true;
-        es?.close();
-        url = 'http://127.0.0.1:4545/api/events';
-        open();
-        return;
-      }
-      if (onError) onError(ev);
-    };
-  };
-  open();
-
-  return () => {
-    closed = true;
-    es?.close();
-  };
+  stream.addEventListener('telemetry', event => {
+    let payload: TelemetryPayload;
+    try {
+      payload = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    onEvent(payload);
+  });
+  return () => stream.close();
 }

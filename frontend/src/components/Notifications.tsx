@@ -68,22 +68,8 @@ export function Notifications() {
   </section>;
 }
 
-export function NotificationBanner() {
-  const [latest, setLatest] = useState<NotificationStatus['latest']>();
+export function NotificationBanner({ latest }: { latest?: NotificationStatus['latest'] }) {
   const [dismissed, setDismissed] = useState('');
-  useEffect(() => {
-    let cancelled = false;
-    const load = () => api.getNotifications().then(status => {
-      if (!cancelled) setLatest(status.latest);
-    }).catch(() => {});
-    void load();
-    const timer = setInterval(load, 2000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, []);
-
   if (!latest || latest.at === dismissed) return null;
   return <div className="notification-banner">
     <div role="status"><strong>{latest.title}</strong><p>{latest.body}</p></div>
