@@ -56,3 +56,21 @@ export function formatProcessRate(mbps: number | undefined): string {
   if (mbps >= 0.001) return `${(mbps * 1000).toFixed(1)} Kbps`;
   return `${Math.round(mbps * 1_000_000)} bps`;
 }
+
+// Keep the displayed proportions relative to every observed socket. The
+// process list is unordered and may contain several PIDs for a single app.
+export function socketShares(apps: ProcessInfo[]) {
+  const counts = new Map<string, number>();
+  let total = 0;
+  for (const app of apps) {
+    const count = app.socketCount ?? 0;
+    if (count <= 0) continue;
+    total += count;
+    counts.set(app.name, (counts.get(app.name) ?? 0) + count);
+  }
+  const ranked = [...counts.entries()].sort(([a, left], [b, right]) => right - left || a.localeCompare(b));
+  const main = ranked.slice(0, 5);
+  const rest = total - main.reduce((sum, [, count]) => sum + count, 0);
+  if (rest > 0) main.push(['Other apps', rest]);
+  return { total, main };
+}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { socketShares } from '../processes';
 import {
   api,
   InterfaceInfo,
@@ -77,7 +78,10 @@ export const Analytics = ({ active }: { active: boolean }) => {
     if (!active) return;
     let cancelled = false;
 
+    let loading = false;
     const loadData = async () => {
+      if (loading) return;
+      loading = true;
       const [ifacesRes, appsRes, usageRes, monthlyRes, nmRes] = await Promise.allSettled([
         api.getInterfaces(),
         api.getApplications(),
@@ -86,6 +90,7 @@ export const Analytics = ({ active }: { active: boolean }) => {
         api.getNetMergeStatus(),
       ]);
 
+      loading = false;
       if (cancelled) return;
       const problems: string[] = [];
 
@@ -135,10 +140,10 @@ export const Analytics = ({ active }: { active: boolean }) => {
     txMb: s.totalTxMb,
   }));
 
-  const appSegments = apps.slice(0, 5).map((app, idx) => ({
-    label: app.name,
-    value: Math.max(1, app.socketCount || 1),
-    color: idx === 0 ? 'var(--text-info)' : idx === 1 ? 'var(--text-success)' : idx === 2 ? 'var(--text-warning)' : idx === 3 ? 'var(--text-purple)' : 'var(--text-danger)',
+  const sockets = socketShares(apps);
+  const colors = ['info', 'success', 'warning', 'purple', 'danger', 'muted'];
+  const appSegments = sockets.main.map(([label, value], idx) => ({
+    label, value, color: `var(--text-${colors[idx]})`,
   }));
 
   const handleExportCsv = async () => {
@@ -228,7 +233,7 @@ export const Analytics = ({ active }: { active: boolean }) => {
             {isMergeRunning
               ? `${presentSlots} adapter${presentSlots === 1 ? '' : 's'} in the forwarding pool`
               : defaultAdapter
-                ? `${defaultAdapter.name} · OS default route${defaultAdapter.isVirtual ? ' · VPN/virtual' : ''}`
+                ? `${defaultAdapter.name} · OS default route${defaultAdapter.isVirtual && !defaultAdapter.eligible ? ' · Virtual' : ''}`
                 : 'No OS default route detected'}
           </span>
         </div>
@@ -240,7 +245,7 @@ export const Analytics = ({ active }: { active: boolean }) => {
           </div>
           <span className="metric-sub">
             {busiestAdapter
-              ? `${busiestAdapter.name}${busiestAdapter.isDefault ? ' · OS default' : ''}${busiestAdapter.isVirtual ? ' · VPN' : ''}`
+              ? `${busiestAdapter.name}${busiestAdapter.isDefault ? ' · OS default' : ''}${busiestAdapter.isVirtual && !busiestAdapter.eligible ? ' · Virtual' : ''}`
               : 'No adapter data'}
           </span>
         </div>
@@ -251,7 +256,7 @@ export const Analytics = ({ active }: { active: boolean }) => {
             {volume(usage.totalMb)} <span style={{ fontSize: '11px' }}>{volumeUnit}</span>
           </div>
           <span className="metric-sub">
-            {usage.from && usage.to ? `${usage.from} → ${usage.to}` : 'Real interface byte counters'}
+            {usage.from && usage.to ? (usage.from === usage.to ? usage.from : `${usage.from} → ${usage.to}`) : 'Real interface byte counters'}
           </span>
         </div>
       </div>
@@ -265,13 +270,13 @@ export const Analytics = ({ active }: { active: boolean }) => {
             <span>Process Socket Share</span>
             <span className="font-mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Top Active</span>
           </div>
-          <DonutChart
+          {sockets.total > 0 ? <DonutChart
             segments={appSegments}
             size={85}
             thickness={12}
-            centerTitle={`${apps.length}`}
-            centerSub="Apps"
-          />
+            centerTitle={String(sockets.total)}
+            centerSub="Sockets"
+          /> : <p className="rule-editor-note">No per-process socket counts available. Inspect a process in Systems to view its connections.</p>}
         </div>
       </div>
 
@@ -295,7 +300,8 @@ export const Analytics = ({ active }: { active: boolean }) => {
                   key={p.id}
                   type="button"
                   className={`tab-btn ${period === p.id ? 'active' : ''}`}
-                  onClick={() => setPeriod(p.id)}
+                  aria-pressed={period === p.id}
+                  onClick={() => { if (p.id !== period) { setUsage(emptyUsage(p.id)); setPeriod(p.id); setNotice(''); } }}
                   title={p.hint}
                 >
                   {p.label}

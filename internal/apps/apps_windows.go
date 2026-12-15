@@ -9,6 +9,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"netpilot/internal/procnet"
 )
 
 func (m *Manager) discoverWindows() {
@@ -22,6 +24,7 @@ func (m *Manager) discoverWindows() {
 	entry.Size = uint32(unsafe.Sizeof(entry))
 
 	seen := make(map[int]bool)
+	sockets := procnet.SocketCounts()
 	previousCPU := m.cpu
 	m.cpu = make(map[int]cpuSample)
 	now := time.Now()
@@ -44,6 +47,7 @@ func (m *Manager) discoverWindows() {
 						LastActive:  time.Now(),
 					}
 				}
+				m.processes[pid].SocketCount = sockets[pid]
 				m.sampleWindowsResources(m.processes[pid], previousCPU[pid], now)
 			}
 		}

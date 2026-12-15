@@ -243,3 +243,25 @@ func processInfo(pid int) (string, string) {
 	storeProcess(pid, name, path)
 	return name, path
 }
+
+// SocketCounts collects all owners in four table reads, irrespective of how
+// many processes are visible. Protected or unavailable tables are omitted.
+func SocketCounts() map[int]int {
+	counts := make(map[int]int)
+	for _, udp := range []bool{false, true} {
+		for _, v6 := range []bool{false, true} {
+			data, err := readWindowsTable(udp, v6)
+			if err != nil {
+				continue
+			}
+			layout := windowsTableLayout(udp, v6)
+			rows := layout.rows(data)
+			for i := 0; i < len(rows); i += layout.stride {
+				if pid := int(binary.LittleEndian.Uint32(rows[i+layout.owner:])); pid > 0 {
+					counts[pid]++
+				}
+			}
+		}
+	}
+	return counts
+}

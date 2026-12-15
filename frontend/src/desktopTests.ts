@@ -1,6 +1,6 @@
 import type { ProcessInfo } from './api/wails';
 import { rateValue, volumeValue } from './metricUnits';
-import { formatProcessRate, groupProcesses } from './processes';
+import { formatProcessRate, groupProcesses, socketShares } from './processes';
 
 function checkProcessSort() {
   const process = (pid: number, executable: string, networkMbps?: number): ProcessInfo => ({
@@ -15,7 +15,12 @@ function checkProcessSort() {
   ];
   const ascending = groupProcesses(rows, '', { key: 'networkMbps', direction: 'ascending' });
   const descending = groupProcesses(rows, '', { key: 'networkMbps', direction: 'descending' });
-  return ascending.map(row => row.pid).join() === '3,1,4'
+  const sockets = socketShares([
+    ...rows, ...[1, 2, 3, 4, 5, 6].map(count => ({ ...process(count, String(count)), socketCount: count })),
+    { ...rows[0], name: '6', socketCount: 3 },
+  ]);
+  return sockets.total === 24 && sockets.main[0].join() === '6,9' && sockets.main[5].join() === 'Other apps,1'
+    && ascending.map(row => row.pid).join() === '3,1,4'
     && descending.map(row => row.pid).join() === '1,3,4'
     && ascending[1].networkMbps === 2
     && ascending[1].processes.map(row => row.pid).join() === '1,2'
