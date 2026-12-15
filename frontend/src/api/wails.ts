@@ -617,6 +617,7 @@ export interface MobileTunnelSettings {
 }
 
 export interface MobileSettingsRequest extends MobileTunnelSettings {
+  expected?: MobileTunnelSettings;
   adapter: string;
   autoApply: boolean;
   profile: string;

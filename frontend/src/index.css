@@ -747,10 +747,13 @@ button:disabled {
 .mobile-ttl > .rule-editor-note { margin-bottom: 10px; }
 .mobile-save-profile { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 9px; }
 .mobile-save-profile label { display: grid; gap: 4px; }
-.mobile-saved-profiles { display: grid; gap: 6px; }
-.mobile-saved-profiles > div { display: flex; align-items: center; justify-content: flex-start; gap: 6px; }
-.mobile-saved-profiles > div > div { flex: 1; }
-
+.mobile-saved-profiles { display: grid; gap: 6px; margin-top: 14px; border-top: 1px solid var(--border-color); padding-top: 12px; }
+.mobile-saved-profiles label { display: grid; gap: 4px; max-width: 460px; min-width: 0; }
+.mobile-saved-profiles select { width: 100%; min-width: 0; }
+.mobile-saved-profiles .mobile-actions { margin-top: 3px; overflow-wrap: anywhere; }
+.profile-preview { display: grid; gap: 4px; background: var(--bg-primary); padding: 10px; border-radius: 6px; overflow-wrap: anywhere; }
+.mobile-details .mobile-message, .mobile-settings .mobile-message { margin-top: 10px; }
+.mobile-warning button { margin-inline-start: 8px; }
 .benchmark-controls { align-items: flex-end; font-size: 12px; gap: 12px; margin-bottom: 10px; }
 .benchmark-controls label:not(.mobile-check) { display: grid; gap: 4px; min-width: 0; }
 .benchmark-controls select { width: 100%; }
