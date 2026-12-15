@@ -73,7 +73,6 @@ export interface ProcessInfo {
   pid: number;
   name: string;
   executable: string;
-  commandLine: string;
   iconHint: string;
   bytesSent: number;
   bytesReceived: number;

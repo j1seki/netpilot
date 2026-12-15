@@ -200,3 +200,16 @@ func TestRecordUsageDrivesQuotaEnforcement(t *testing.T) {
 		t.Fatalf("decision usage = %v, want ~11 MB", d.DataUsedMB)
 	}
 }
+
+func TestLivePreviewDoesNotChangeRoutingPolicy(t *testing.T) {
+	e := &Engine{rules: []db.RuleRecord{{ID: "video", AppName: "player", PreferredInterface: "wifi", FallbackInterface: "cell", Enabled: true}}}
+	if got := e.EvaluateWithHealth("player", "", "", "", map[string]bool{"cell": true}); got.SelectedInterface != "cell" || !got.IsFallback || got.Blocked {
+		t.Fatalf("missing preferred link did not fail over: %+v", got)
+	}
+	if got := e.EvaluateWithHealth("player", "", "", "", map[string]bool{}); !got.Blocked || got.SelectedInterface != "" {
+		t.Fatalf("offline preview reported online: %+v", got)
+	}
+	if got := e.Evaluate("player", "", "", ""); got.SelectedInterface != "wifi" || got.Blocked {
+		t.Fatalf("live preview affected future decisions: %+v", got)
+	}
+}

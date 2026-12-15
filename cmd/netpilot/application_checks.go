@@ -95,7 +95,7 @@ func checkAppInspection() (testrunner.TestStatus, string) {
 	if err := json.Unmarshal(response.Body.Bytes(), &report); err != nil {
 		return testrunner.StatusFail, err.Error()
 	}
-	if report.Process.PID != pid.PID || report.Process.CommandLine != "" || report.DNSEndpoints == nil || report.SystemResolvers == nil || report.Activity == nil {
+	if report.Process.PID != pid.PID || bytes.Contains(response.Body.Bytes(), []byte(`"commandLine"`)) || report.DNSEndpoints == nil || report.SystemResolvers == nil || report.Activity == nil {
 		return testrunner.StatusFail, "Inspector returned an unexpected process, private arguments or missing fields"
 	}
 	matches := report.RuleMatches

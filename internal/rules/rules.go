@@ -52,10 +52,7 @@ type Engine struct {
 
 // NewEngine initializes the rule engine with a database handle.
 func NewEngine(database *db.Database) (*Engine, error) {
-	e := &Engine{
-		database:    database,
-		healthyNICs: make(map[string]bool),
-	}
+	e := &Engine{database: database}
 	if err := e.Reload(); err != nil {
 		return nil, err
 	}
@@ -241,6 +238,21 @@ func (e *Engine) Evaluate(appName, appPath, destination string, defaultInterface
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
+	return e.evaluateLocked(appName, appPath, destination, defaultInterface, e.healthyNICs)
+}
+
+// EvaluateWithHealth previews one routing decision against a live snapshot.
+// Its availability information must not leak into later forwarding decisions.
+func (e *Engine) EvaluateWithHealth(appName, appPath, destination, defaultInterface string, health map[string]bool) MatchDecision {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.evaluateLocked(appName, appPath, destination, defaultInterface, health)
+}
+
+func (e *Engine) evaluateLocked(appName, appPath, destination, defaultInterface string, health map[string]bool) MatchDecision {
+	available := func(adapter string) bool {
+		return health == nil || health[adapter] || (adapter == "ALL" || adapter == "net-merge") && len(health) > 0
+	}
 	decision := MatchDecision{
 		AppName:           appName,
 		Destination:       destination,
@@ -270,7 +282,7 @@ func (e *Engine) Evaluate(appName, appPath, destination string, defaultInterface
 				decision.QuotaExceeded = true
 				decision.Blocked = true
 				decision.SelectedInterface = ""
-				decision.Reason = fmt.Sprintf("Data quota reached (%.1f MB / %.1f MB)", r.DataUsedMB, r.DataQuotaMB)
+				decision.Reason = fmt.Sprintf("Data quota reached (%.1f MiB / %.1f MiB)", r.DataUsedMB, r.DataQuotaMB)
 				return decision
 			}
 
@@ -278,7 +290,7 @@ func (e *Engine) Evaluate(appName, appPath, destination string, defaultInterface
 			if strings.EqualFold(r.PreferredInterface, "FASTEST") {
 				if e.fastestNIC != nil {
 					fastest, rtt := e.fastestNIC()
-					if fastest != "" {
+					if fastest != "" && available(fastest) {
 						decision.SelectedInterface = fastest
 						decision.IsFastestRouting = true
 						decision.ProbeRTT = rtt
@@ -289,14 +301,14 @@ func (e *Engine) Evaluate(appName, appPath, destination string, defaultInterface
 			}
 
 			// Check preferred interface health
-			if e.available(r.PreferredInterface) {
+			if available(r.PreferredInterface) {
 				decision.SelectedInterface = r.PreferredInterface
 				decision.Reason = fmt.Sprintf("Matched rule %q (Priority %d): routed to preferred adapter %s", r.ID, r.Priority, r.PreferredInterface)
 				return decision
 			}
 
 			// Preferred is unhealthy; check fallback
-			if r.FallbackInterface != "" && e.available(r.FallbackInterface) {
+			if r.FallbackInterface != "" && available(r.FallbackInterface) {
 				decision.SelectedInterface = r.FallbackInterface
 				decision.IsFallback = true
 				decision.FallbackReason = fmt.Sprintf("Preferred adapter %s is unavailable", r.PreferredInterface)
@@ -313,10 +325,6 @@ func (e *Engine) Evaluate(appName, appPath, destination string, defaultInterface
 
 	decision.Reason = fmt.Sprintf("No specific rule matched: routed to default system interface %s", defaultInterface)
 	return decision
-}
-
-func (e *Engine) available(adapter string) bool {
-	return adapter == "ALL" || adapter == "net-merge" || len(e.healthyNICs) == 0 || e.healthyNICs[adapter]
 }
 
 func matchesDestination(patterns, destination string) bool {

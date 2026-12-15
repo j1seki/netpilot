@@ -4,7 +4,7 @@ import { formatProcessRate, groupProcesses } from './processes';
 
 function checkProcessSort() {
   const process = (pid: number, executable: string, networkMbps?: number): ProcessInfo => ({
-    pid, name: executable, executable, networkMbps, commandLine: '', iconHint: '',
+    pid, name: executable, executable, networkMbps, iconHint: '',
     bytesSent: 0, bytesReceived: 0, currentMbps: 0, assignedNic: '', lastActive: '',
   });
   const rows = [

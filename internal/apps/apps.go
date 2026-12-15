@@ -18,7 +18,6 @@ type ProcessInfo struct {
 	PID                int       `json:"pid"`
 	Name               string    `json:"name"`
 	Executable         string    `json:"executable"`
-	CommandLine        string    `json:"commandLine"`
 	IconHint           string    `json:"iconHint"`
 	BytesSent          int64     `json:"bytesSent"`
 	BytesReceived      int64     `json:"bytesReceived"`
@@ -143,19 +142,9 @@ func (m *Manager) discoverLinux() {
 			continue
 		}
 
-		// Read exe link if accessible
-		exePath, err := os.Readlink(filepath.Join(pidPath, "exe"))
-		if err != nil {
-			exePath = commName
-		}
-
-		// Read cmdline
-		cmdBytes, _ := os.ReadFile(filepath.Join(pidPath, "cmdline"))
-		cmdLine := strings.ReplaceAll(string(cmdBytes), "\x00", " ")
-		cmdLine = strings.TrimSpace(cmdLine)
-		if cmdLine == "" {
-			cmdLine = commName
-		}
+		// Never collect launch arguments. An unreadable executable is
+		// unknown and cannot match a path-only policy.
+		exePath, _ := os.Readlink(filepath.Join(pidPath, "exe"))
 
 		// Count open sockets in /proc/[pid]/fd
 		socketCount := 0
@@ -178,7 +167,6 @@ func (m *Manager) discoverLinux() {
 				PID:         pid,
 				Name:        commName,
 				Executable:  exePath,
-				CommandLine: cmdLine,
 				IconHint:    inferIconHint(commName),
 				SocketCount: socketCount,
 				AssignedNIC: "System Default",
@@ -224,7 +212,6 @@ func (m *Manager) discoverPOSIX() {
 				PID:         pid,
 				Name:        name,
 				Executable:  exe,
-				CommandLine: exe,
 				IconHint:    inferIconHint(name),
 				AssignedNIC: "System Default",
 				LastActive:  time.Now(),

@@ -38,10 +38,9 @@ func (m *Manager) discoverWindows() {
 					m.processes[pid] = &ProcessInfo{
 						PID:         pid,
 						Name:        name,
-						Executable:  windowsProcessPath(pid, name),
-						CommandLine: name,
+						Executable:  windowsProcessPath(pid),
 						IconHint:    inferIconHint(name),
-						AssignedNIC: "Ethernet",
+						AssignedNIC: "System Default",
 						LastActive:  time.Now(),
 					}
 				}
@@ -92,16 +91,16 @@ func (m *Manager) sampleWindowsResources(p *ProcessInfo, previous cpuSample, now
 	}
 }
 
-func windowsProcessPath(pid int, fallback string) string {
+func windowsProcessPath(pid int) string {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
-		return fallback
+		return ""
 	}
 	defer windows.CloseHandle(h)
 	var path [32768]uint16
 	size := uint32(len(path))
 	if windows.QueryFullProcessImageName(h, 0, &path[0], &size) != nil {
-		return fallback
+		return ""
 	}
 	return windows.UTF16ToString(path[:size])
 }

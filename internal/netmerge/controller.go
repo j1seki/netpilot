@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -337,11 +338,38 @@ func (c *Controller) IsForwarding() bool {
 	return ok
 }
 
-// SystemRulesActive reports whether the current tunnel enforces desktop policies.
-func (c *Controller) SystemRulesActive() bool {
+// SystemRoute returns the active tunnel and the links its desktop rules
+// can use. A nil map means the system tunnel does not run these rules.
+// An empty map means the rules are active but no link is usable.
+func (c *Controller) SystemRoute(destination string) (active bool, health map[string]bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.tunOn && c.balancer.HasPolicyResolver() || c.desktopPolicyTunnelLocked()
+	var slots []engine.SlotStats
+	var v6 bool
+	if c.tunOn {
+		if c.balancer == nil || !c.balancer.HasPolicyResolver() {
+			return true, nil
+		}
+		slots, v6 = c.sched.Snapshot(), c.balancer.V6Allowed()
+	} else {
+		st, ok := state.Read(c.stateDir)
+		if !ok || !c.ownsPolicyTunnel(st) {
+			return ok, nil
+		}
+		slots = st.NICs
+		v6 = strings.HasPrefix(st.V6, "on") || strings.HasPrefix(st.V6, "auto: balanced")
+	}
+	ip := net.ParseIP(destination)
+	allow4 := ip == nil || ip.To4() != nil
+	allow6 := v6 && (ip == nil || ip.To4() == nil)
+	health = make(map[string]bool, len(slots))
+	usable := func(state string) bool { return state == "up" || state == "checking" }
+	for _, slot := range slots {
+		if slot.Present && (allow4 && usable(slot.State) || allow6 && usable(slot.State6)) {
+			health[slot.Name] = true
+		}
+	}
+	return true, health
 }
 
 // ProcessRates reports attributed traffic from the integrated TUN or SOCKS engine.
@@ -373,7 +401,12 @@ func (c *Controller) InspectProcess(pid int) ([]engine.ProcessActivity, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.desktopPolicyTunnelLocked() {
-		return c.policyServer.inspect(pid), true
+		events := c.policyServer.inspect(pid)
+		if c.socksRunning {
+			events = append(events, c.balancer.InspectProcess(pid)...)
+			slices.SortStableFunc(events, func(a, b engine.ProcessActivity) int { return b.At.Compare(a.At) })
+		}
+		return events, true
 	}
 	if c.balancer == nil || (!c.tunOn && !c.socksRunning) {
 		return nil, false

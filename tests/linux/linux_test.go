@@ -3,6 +3,8 @@
 package linux_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -74,9 +76,13 @@ func TestLiveLinuxApplicationsDiscovery(t *testing.T) {
 	}
 
 	t.Logf("Discovered %d real running Linux processes", len(procs))
+	encoded, err := json.Marshal(procs)
+	if err != nil || bytes.Contains(encoded, []byte(`"commandLine"`)) {
+		t.Fatalf("discovery must omit command arguments, marshal error: %v", err)
+	}
 	foundLive := false
 	for _, p := range procs {
-		if p.PID > 1 && p.Name != "" && p.CommandLine != "" {
+		if p.PID == os.Getpid() && p.Name != "" && filepath.IsAbs(p.Executable) {
 			foundLive = true
 			t.Logf("  Live Process: PID=%d Name=%s Sockets=%d Exe=%s", p.PID, p.Name, p.SocketCount, p.Executable)
 			break

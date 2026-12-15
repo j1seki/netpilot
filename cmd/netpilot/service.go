@@ -813,8 +813,11 @@ func (s *NetPilotService) DiscoverApplications() []apps.ProcessInfo {
 	if s.netmergeCtrl != nil {
 		rates = s.netmergeCtrl.ProcessRates()
 	}
-	isActive := s.netmergeCtrl != nil && s.netmergeCtrl.IsActive()
-	useRules := isActive && s.netmergeCtrl.SystemRulesActive()
+	var isActive bool
+	var health map[string]bool
+	if s.netmergeCtrl != nil {
+		isActive, health = s.netmergeCtrl.SystemRoute("")
+	}
 	defaultAdapter := "System Default"
 	if isActive {
 		defaultAdapter = "net-merge"
@@ -828,10 +831,10 @@ func (s *NetPilotService) DiscoverApplications() []apps.ProcessInfo {
 			procs[i].NetworkSource = host.Source
 		}
 		procs[i].AssignedNIC = defaultAdapter
-		if !useRules {
+		if health == nil || s.ruleEngine == nil {
 			continue
 		}
-		decision := s.ruleEngine.Evaluate(procs[i].Name, procs[i].Executable, "", defaultAdapter)
+		decision := s.ruleEngine.EvaluateWithHealth(procs[i].Name, procs[i].Executable, "", defaultAdapter, health)
 		if decision.MatchedRuleID != "" {
 			procs[i].AssignedNIC = decision.SelectedInterface
 			if decision.Blocked {
@@ -931,7 +934,12 @@ func (s *NetPilotService) SimRecoverInterface(name string) error {
 // EvaluateRoute computes the routing outcome for a prospective flow.
 // When net-merge is not active, default is "System Default" and NetPilot stands by without altering routes.
 func (s *NetPilotService) EvaluateRoute(appName, path, destination string) rules.MatchDecision {
-	if s.netmergeCtrl == nil || !s.netmergeCtrl.IsActive() {
+	var active bool
+	var health map[string]bool
+	if s.netmergeCtrl != nil {
+		active, health = s.netmergeCtrl.SystemRoute(destination)
+	}
+	if !active {
 		return rules.MatchDecision{
 			AppName:           appName,
 			Destination:       destination,
@@ -940,13 +948,13 @@ func (s *NetPilotService) EvaluateRoute(appName, path, destination string) rules
 			EvaluatedAt:       time.Now(),
 		}
 	}
-	if !s.netmergeCtrl.SystemRulesActive() {
+	if health == nil || s.ruleEngine == nil {
 		return rules.MatchDecision{
 			AppName: appName, Destination: destination, SelectedInterface: "net-merge",
 			Reason: "The active tunnel uses its own routing configuration", EvaluatedAt: time.Now(),
 		}
 	}
-	return s.ruleEngine.Evaluate(appName, path, destination, "net-merge")
+	return s.ruleEngine.EvaluateWithHealth(appName, path, destination, "net-merge", health)
 }
 
 // GetAdapterCaps returns configured adapter caps.

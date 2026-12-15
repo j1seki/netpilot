@@ -132,8 +132,6 @@ func rulePreviewDestination(input string) (string, error) {
 func (s *NetPilotService) inspectProcess(ctx context.Context, p apps.ProcessInfo, destination string) processInspection {
 	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
-	// Avoid returning launch arguments, which can contain passwords or tokens.
-	p.CommandLine = ""
 	snapshot := processInspection{
 		At: time.Now().UTC(), Process: p, DNSEndpoints: []string{}, Activity: []engine.ProcessActivity{},
 		RuleMatches: []rules.RuleMatch{}, RuleDestination: destination, RuleScope: "standby",
