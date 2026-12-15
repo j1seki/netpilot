@@ -44,3 +44,34 @@ func TestDiagnosticExportUsesChosenFile(t *testing.T) {
 		t.Fatalf("got report %q and %d save prompts (decode: %v)", data, prompted, err)
 	}
 }
+
+func TestDesktopExportTypesAndCancel(t *testing.T) {
+	for _, tc := range []struct{ kind, body, extension, want string }{
+		{"config", `{"kind":"config","report":{"schema":"netpilot.config/v1"}}`, ".json", "netpilot.config/v1"},
+		{"usage", `{"kind":"usage","csv":"Period,BytesIn\\nJanuary,12"}`, ".csv", "January,12"},
+	} {
+		path := filepath.Join(t.TempDir(), "target"+tc.extension)
+		cancel := true
+		svc := &NetPilotService{promptReportPath: func(name string) (string, error) {
+			if !strings.HasPrefix(name, "netpilot-"+tc.kind+"-") || filepath.Ext(name) != tc.extension {
+				t.Fatalf("bad default: %q", name)
+			}
+			if cancel {
+				return "", nil
+			}
+			return path, nil
+		}}
+		for _, cancelled := range []bool{true, false} {
+			cancel = cancelled
+			w := httptest.NewRecorder()
+			svc.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/files/export", strings.NewReader(tc.body)))
+			if w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"saved":true`) == cancel {
+				t.Fatalf("wrong response: %d %s", w.Code, w.Body.String())
+			}
+			data, err := os.ReadFile(path)
+			if cancel && !os.IsNotExist(err) || !cancel && (err != nil || !strings.Contains(string(data), tc.want)) {
+				t.Fatalf("cancel=%v data=%q err=%v", cancel, data, err)
+			}
+		}
+	}
+}

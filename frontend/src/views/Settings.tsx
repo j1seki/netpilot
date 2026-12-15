@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   api,
   BrandingInfo,
+  ConfigBundle,
   ExecutionModeState,
   CapabilityReport,
   NetMergeBinaryInfo,
@@ -39,6 +40,7 @@ export const Settings: React.FC = () => {
   const [successMsg, setSuccessMsg] = useState<string>('');
   const [savingPath, setSavingPath] = useState<boolean>(false);
   const [configBusy, setConfigBusy] = useState<boolean>(false);
+  const [pendingImport, setPendingImport] = useState<ConfigBundle | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadAll = async () => {
@@ -148,16 +150,9 @@ export const Settings: React.FC = () => {
     setErrorMsg('');
     try {
       const bundle = await api.exportConfigBundle();
-      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `netpilot-config-${new Date().toISOString().slice(0, 10)}.json`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      flashSuccess(`Exported ${bundle.rules.length} rules, ${bundle.adapterCaps.length} adapter caps and ${bundle.adapterLabels?.length || 0} labels.`);
+      if (await api.saveExport('config', bundle)) {
+        flashSuccess(`Exported ${bundle.rules.length} rules, ${Object.keys(bundle.speedLimits ?? {}).length} speed caps, ${bundle.adapterCaps.length} adapter quotas and ${bundle.adapterLabels?.length || 0} labels.`);
+      }
     } catch (err: any) {
       setErrorMsg(`Configuration export failed: ${err?.message || String(err)}`);
     } finally {
@@ -176,10 +171,28 @@ export const Settings: React.FC = () => {
       if (!bundle || typeof bundle !== 'object' || !Array.isArray(bundle.rules) || !Array.isArray(bundle.adapterCaps)) {
         throw new Error('This file is not a NetPilot configuration export.');
       }
-      const result = await api.importConfigBundle(bundle);
+      if (bundle.schema !== 'netpilot.config/v1' || bundle.version !== 1) {
+        throw new Error('Choose a version 1 NetPilot configuration file.');
+      }
+      setPendingImport(bundle);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setPendingImport(null);
+    } finally {
+      setConfigBusy(false);
+      if (importInputRef.current) importInputRef.current.value = '';
+    }
+  };
+
+  const confirmImport = async () => {
+    if (!pendingImport) return;
+    setConfigBusy(true);
+    try {
+      const result = await api.importConfigBundle(pendingImport);
+      setPendingImport(null);
       await loadAll();
       flashSuccess(
-        `Restored ${result.rulesImported} rules, ${result.adapterCapsImported} adapter caps, ${result.labelsImported} labels` +
+        `Restored ${result.rulesImported} rules, ${result.speedLimitsImported} speed caps, ${result.adapterCapsImported} adapter quotas, ${result.labelsImported} labels` +
         (result.netMergeImported ? ' and net-merge settings.' : '.')
       );
     } catch (err: any) {
@@ -365,10 +378,20 @@ export const Settings: React.FC = () => {
         </div>
 
         <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '12px' }}>
-          Export routing rules, adapter speed caps, friendly adapter names and net-merge settings as a single JSON file.
-          Import it on another machine or after a reinstall to restore your setup.
+          Save rules, speed caps, adapter quotas, friendly names and tunnel settings as JSON.
+          This file can contain application paths and network addresses. Keep it private.
         </p>
 
+        {pendingImport && <section className="import-preview" aria-label="Review configuration">
+          <strong>Review before importing</strong>
+          <p>{pendingImport.rules.length} rules · {Object.keys(pendingImport.speedLimits ?? {}).length} speed caps · {pendingImport.adapterCaps.length} quotas · {pendingImport.adapterLabels?.length || 0} labels</p>
+          <p>Matching rules and adapter settings, including usage counters, will be replaced. Other entries will be kept.
+            {pendingImport.netMerge && ` Tunnel settings will switch to ${pendingImport.netMerge.routingMode === 'backup' ? 'Backup' : 'Speed'} with MTU ${pendingImport.netMerge.mtu}.`}</p>
+          <div className="mobile-actions">
+            <button type="button" className="btn btn-primary btn-sm" disabled={configBusy} onClick={confirmImport}>Confirm import</button>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={configBusy} onClick={() => setPendingImport(null)}>Cancel</button>
+          </div>
+        </section>}
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           <button
             className="btn btn-primary btn-sm"

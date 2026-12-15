@@ -307,7 +307,11 @@ func main() {
 	service.desktopTests.send = mainWin.ExecJS
 	service.copyText = app.Clipboard.SetText
 	service.promptReportPath = func(filename string) (string, error) {
-		return app.Dialog.SaveFile().AttachToWindow(mainWin).AddFilter("JSON report", "*.json").
+		label, pattern := "JSON file", "*.json"
+		if filepath.Ext(filename) == ".csv" {
+			label, pattern = "CSV file", "*.csv"
+		}
+		return app.Dialog.SaveFile().AttachToWindow(mainWin).AddFilter(label, pattern).
 			SetFilename(filename).CanCreateDirectories(true).PromptForSingleSelection()
 	}
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   api,
   InterfaceInfo,
@@ -33,7 +33,8 @@ function emptyUsage(period: UsagePeriod): UsageHistoryResponse {
 }
 
 function csvEscape(value: unknown): string {
-  const text = String(value ?? '');
+  const raw = String(value ?? '');
+  const text = typeof value === 'string' && /^\s*[=+@-]/.test(raw) ? "'" + raw : raw;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -46,13 +47,15 @@ function readUnit<T extends string>(key: string, units: readonly T[], fallback: 
   }
 }
 
-export const Analytics: React.FC = () => {
+export const Analytics = ({ active }: { active: boolean }) => {
   const [interfaces, setInterfaces] = useState<InterfaceInfo[]>([]);
   const [apps, setApps] = useState<ProcessInfo[]>([]);
   const [usage, setUsage] = useState<UsageHistoryResponse>(emptyUsage('month'));
   const [monthlySummaries, setMonthlySummaries] = useState<MonthlySummary[]>([]);
   const [nmStatus, setNmStatus] = useState<NetMergeStatus | null>(null);
   const [period, setPeriod] = useState<UsagePeriod>('month');
+  const [notice, setNotice] = useState('');
+  const [revision, refresh] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -71,6 +74,7 @@ export const Analytics: React.FC = () => {
   }, [volumeUnit, rateUnit]);
 
   useEffect(() => {
+    if (!active) return;
     let cancelled = false;
 
     const loadData = async () => {
@@ -109,7 +113,7 @@ export const Analytics: React.FC = () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [period]);
+  }, [period, active, revision]);
 
   const isMergeRunning = nmStatus?.isRunning ?? false;
   const defaultAdapter = interfaces.find(i => i.isDefault);
@@ -137,7 +141,8 @@ export const Analytics: React.FC = () => {
     color: idx === 0 ? 'var(--text-info)' : idx === 1 ? 'var(--text-success)' : idx === 2 ? 'var(--text-warning)' : idx === 3 ? 'var(--text-purple)' : 'var(--text-danger)',
   }));
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
+    setNotice('');
     setIsExporting(true);
     try {
       const header = [
@@ -148,15 +153,9 @@ export const Analytics: React.FC = () => {
         r.bytesIn, r.bytesOut, volumeValue(r.rxMb, volumeUnit).toFixed(6), volumeValue(r.txMb, volumeUnit).toFixed(6), volumeValue(r.totalMb, volumeUnit).toFixed(6), r.updatedAt,
       ]);
       const csvText = [header, ...rows].map(row => row.map(csvEscape).join(',')).join('\n');
-      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `netpilot-usage-${period}-${new Date().toISOString().slice(0, 10)}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      if (await api.saveExport('usage', csvText)) setNotice(`Exported ${rows.length} usage records.`);
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : String(error));
     } finally {
       setIsExporting(false);
     }
@@ -174,7 +173,8 @@ export const Analytics: React.FC = () => {
     try {
       const result = await api.resetDataUsage(scope, '');
       setErrorMsg('');
-      alert(`Usage reset complete — ${result.adapterCounters} adapter counters, ${result.dailyRows} daily rows, ${result.monthlyRows} monthly rows updated/removed.`);
+      setNotice(`Reset ${result.adapterCounters} adapter counters and removed ${result.dailyRows} daily rows and ${result.monthlyRows} monthly rows.`);
+      refresh(previous => previous + 1);
     } catch (err: any) {
       setErrorMsg(`Could not reset usage: ${err?.message || String(err)}`);
     } finally {
@@ -192,6 +192,7 @@ export const Analytics: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+      {notice && <p role="status" className="mobile-message">{notice}</p>}
       {errorMsg && (
         <div style={{
           padding: '9px 12px',

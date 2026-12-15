@@ -810,13 +810,28 @@ export const api = {
     return requireApi(res, 'testrunner/run-all');
   },
 
-  async saveDiagnosticFile(kind: 'tests' | 'diagnostics', report: unknown): Promise<boolean> {
-    const res = await fetchApi<{ saved: boolean }>('testrunner/export', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind, report }),
+  async saveExport(kind: 'tests' | 'diagnostics' | 'config' | 'usage', report: unknown): Promise<boolean> {
+    const csv = kind === 'usage';
+    const desktop = location.protocol === 'wails:' || location.hostname === 'wails.localhost' || location.hostname === 'wails';
+    if (desktop) {
+      const res = await fetchApi<{ saved: boolean }>('files/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(csv ? { kind, csv: report } : { kind, report }),
+      });
+      return requireApi(res, 'files/export').saved;
+    }
+    const blob = new Blob([csv ? String(report) : JSON.stringify(report, null, 2)], {
+      type: csv ? 'text/csv;charset=utf-8' : 'application/json',
     });
-    return requireApi(res, 'testrunner/export').saved;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `netpilot-${kind}-${new Date().toISOString().slice(0, 10)}.${csv ? 'csv' : 'json'}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    return true;
   },
 
   async getFailoverStatus(): Promise<InterfaceHealth[]> {

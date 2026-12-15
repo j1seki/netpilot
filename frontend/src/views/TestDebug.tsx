@@ -164,7 +164,7 @@ export const TestDebug: React.FC = () => {
     setErrorMsg('');
     try {
       const contents = typeof report === 'string' ? JSON.parse(report) : report;
-      if (await api.saveDiagnosticFile(kind, contents)) setExportNotice('JSON report saved.');
+      if (await api.saveExport(kind, contents)) setExportNotice('JSON report saved.');
     } catch (err) {
       setErrorMsg(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {

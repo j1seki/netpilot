@@ -345,7 +345,7 @@ export const App: React.FC = () => {
         )}
         {visitedTabs.usage && (
           <div style={{ display: currentTab === 'usage' ? 'block' : 'none' }}>
-            <Analytics />
+            <Analytics active={view === 'advanced' && currentTab === 'usage'} />
           </div>
         )}
         {visitedTabs.tools && (

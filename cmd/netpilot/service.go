@@ -2049,7 +2049,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Action routes must never run just because a client navigated to their URL.
 	switch path {
 	case "mobile/settings", "hotspot/apply", "hotspot/revert", "hotspot/defaults", "hotspot/auto", "netmerge/scheduler", "speedtest/run", "speedtest/cancel", "profiles/apply",
-		"applications/inspect", "applications/test-route", "testrunner/run-all", "testrunner/export", "testrunner/desktop-result",
+		"applications/inspect", "applications/test-route", "testrunner/run-all", "testrunner/export", "files/export", "testrunner/desktop-result",
 		"clipboard/copy", "notifications/test", "notifications/system-settings", "netmerge/toggle", "netmerge/autostart", "netmerge/limit",
 		"netmerge/cleanup", "netmerge/socks", "netmerge/routing-mode", "system/console",
 		"ttl/apply", "ttl/restore", "tools/ping", "tools/dns", "tools/port", "tools/wol",
@@ -2419,8 +2419,8 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "testrunner/desktop-result":
 		s.desktopTests.serveResult(w, r)
 
-	case path == "testrunner/export":
-		s.serveTestReportExport(w, r)
+	case path == "testrunner/export" || path == "files/export":
+		s.serveReportExport(w, r)
 
 	case path == "adapter-caps/quota":
 		var req struct {
