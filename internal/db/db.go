@@ -639,10 +639,10 @@ func (d *Database) RecordMonthlyUsage(yearMonth, iface, app string, bytesIn, byt
 	return err
 }
 
-// loopbackFilter excludes loopback adapters from usage totals. Loopback bytes are
-// local IPC, not internet traffic; historical rows recorded before loopback was
-// skipped at sampling time would otherwise inflate every "this month" number.
-const loopbackFilter = `LOWER(interface_name) NOT IN ('lo','lo0') AND LOWER(interface_name) NOT LIKE 'loopback%'`
+// Exclude historical loopback and tunnel duplicates without deleting stored data.
+const usageFilter = `LOWER(interface_name) NOT IN ('lo','lo0','net-merge')
+	AND LOWER(interface_name) NOT LIKE 'loopback%'
+	AND LOWER(interface_name) NOT GLOB 'utun[0-9]*'`
 
 // DailyUsageRecord captures aggregate daily network usage.
 type DailyUsageRecord struct {
@@ -686,7 +686,7 @@ func (d *Database) GetDailyHistory(fromDay, toDay string) ([]DailyUsageRecord, e
 		SELECT id, day, interface_name, app_name, bytes_in, bytes_out, updated_at
 		FROM daily_history
 		WHERE day >= ? AND day <= ?
-		  AND `+loopbackFilter+`
+		  AND `+usageFilter+`
 		ORDER BY day DESC, (bytes_in + bytes_out) DESC
 	`, fromDay, toDay)
 	if err != nil {
@@ -717,14 +717,14 @@ func (d *Database) GetMonthlyHistory(yearMonth string) ([]MonthlyUsageRecord, er
 			SELECT id, year_month, interface_name, app_name, bytes_in, bytes_out, updated_at
 			FROM monthly_history
 			WHERE year_month = ?
-			  AND `+loopbackFilter+`
+			  AND `+usageFilter+`
 			ORDER BY (bytes_in + bytes_out) DESC
 		`, yearMonth)
 	} else {
 		rows, err = d.db.Query(`
 			SELECT id, year_month, interface_name, app_name, bytes_in, bytes_out, updated_at
 			FROM monthly_history
-			WHERE ` + loopbackFilter + `
+			WHERE ` + usageFilter + `
 			ORDER BY year_month DESC, (bytes_in + bytes_out) DESC
 		`)
 	}
@@ -757,7 +757,7 @@ func (d *Database) GetAllMonthlySummaries() ([]MonthlySummary, error) {
 		       SUM(bytes_in) AS total_in,
 		       SUM(bytes_out) AS total_out
 		FROM monthly_history
-		WHERE ` + loopbackFilter + `
+		WHERE ` + usageFilter + `
 		GROUP BY year_month
 		ORDER BY year_month DESC
 	`)

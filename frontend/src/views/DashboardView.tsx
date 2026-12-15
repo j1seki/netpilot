@@ -90,7 +90,7 @@ export const DashboardView = ({ active }: { active: boolean }) => {
     // status on a host where the daemon is not installed) must never blank out the
     // adapter and process tables the way a Promise.all rejection used to.
     const [ifacesRes, appsRes, rulesRes, nmRes, trafficRes] = await Promise.allSettled([
-      api.getInterfaces(),
+      api.getInterfaces(showWan),
       api.getApplications(),
       api.getRules(),
       api.getNetMergeStatus(),
@@ -155,7 +155,7 @@ export const DashboardView = ({ active }: { active: boolean }) => {
     loadData().catch((e) => console.error(e));
     const interval = setInterval(() => loadData().catch((e) => console.error(e)), 2000);
     return () => clearInterval(interval);
-  }, [active]);
+  }, [active, showWan]);
 
   const isMergeActive = nmStatus?.isRunning ?? false;
   const systemAppRules = nmStatus?.systemAppRules ?? false;
@@ -165,7 +165,7 @@ export const DashboardView = ({ active }: { active: boolean }) => {
   // primary link is net-merge itself, and when NetPilot is off the OS owns the
   // default route. Default to the OS default adapter, never array position.
   const osDefaultAdapter = interfaces.find(i => i.isDefault);
-  const eligibleAdapters = interfaces.filter(i => !i.isVirtual && i.isUp);
+  const eligibleAdapters = interfaces.filter(i => i.isUp && (i.eligible ?? !i.isVirtual));
   const primaryAdapter =
     nmStatus?.config?.primaryAdapter ||
     osDefaultAdapter?.name ||
@@ -294,7 +294,7 @@ export const DashboardView = ({ active }: { active: boolean }) => {
               type="button"
               className="btn btn-secondary btn-sm"
               onClick={() => setShowWan(v => !v)}
-              title={showWan ? 'Hide WAN/public IP addresses' : 'Show WAN/public IP addresses'}
+              title={showWan ? 'Hide WAN/public IP addresses' : 'Look up public addresses and ISP using ipinfo.io, with ipify.org or icanhazip.com as fallback'}
               aria-label={showWan ? 'Hide WAN IP addresses' : 'Show WAN IP addresses'}
               style={{ display: 'flex', alignItems: 'center', gap: '5px', padding: '3px 8px', fontSize: '10.5px' }}
             >
@@ -392,7 +392,7 @@ export const DashboardView = ({ active }: { active: boolean }) => {
                               OS DEFAULT
                             </span>
                           )}
-                          {iface.isVirtual && (
+                          {iface.isVirtual && !iface.eligible && (
                             <span className="status-pill warn" style={{ fontSize: '9px', padding: '1px 5px' }} title="VPN, tunnel or software adapter. Never auto-selected as a physical primary.">
                               VPN/VIRTUAL
                             </span>
@@ -411,8 +411,8 @@ export const DashboardView = ({ active }: { active: boolean }) => {
                     <div style={{ color: 'var(--text-strong)' }}>{iface.ip || 'Unassigned'}</div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: iface.wanIp ? 'var(--accent-primary)' : 'var(--text-muted)', fontSize: '10.5px' }}>
                       <Globe size={10} />
-                      <span title={showWan ? (iface.wanIp || 'Local subnet') : 'WAN IP hidden — click Show WAN in the table header'}>
-                        {showWan ? (iface.wanIp || 'Local subnet') : (iface.wanIp ? '••••••••' : 'Local subnet')}
+                      <span title={showWan ? (iface.wanIp || (iface.wanPending ? 'Looking up…' : 'Unavailable')) : 'WAN IP hidden — click Show WAN in the table header'}>
+                        {showWan ? (iface.wanIp || (iface.wanPending ? 'Looking up…' : 'Unavailable')) : 'Hidden'}
                       </span>
                       {showWan && iface.location && <span style={{ color: 'var(--text-muted)' }}>({iface.location})</span>}
                       {showWan && iface.isp && <span style={{ color: 'var(--text-muted)' }}>· {iface.isp}</span>}

@@ -50,10 +50,12 @@ import (
 )
 
 type cachedWAN struct {
-	ip  string
-	isp string
-	loc string
-	at  time.Time
+	pending bool
+	source  string
+	ip      string
+	isp     string
+	loc     string
+	at      time.Time
 }
 
 var errDryRunNetworkChange = errors.New("switch to Live Mode in Settings to make this network change")
@@ -91,7 +93,6 @@ type NetPilotService struct {
 	wanCache         map[string]cachedWAN
 	latencyMu        sync.RWMutex
 	latencyCache     map[string]cachedLatency
-	latencyOnce      sync.Once
 
 	profileStore *profiles.Store
 	hotspotFile  string
@@ -350,6 +351,8 @@ type InterfaceInfo struct {
 	DisplayName     string    `json:"displayName"`
 	IP              string    `json:"ip"`
 	WanIP           string    `json:"wanIp"`
+	WanPending      bool      `json:"wanPending,omitempty"`
+	Eligible        bool      `json:"eligible"`
 	ISP             string    `json:"isp,omitempty"`
 	Location        string    `json:"location,omitempty"`
 	IsUp            bool      `json:"isUp"`
@@ -368,32 +371,36 @@ type InterfaceInfo struct {
 	DataUsedMB      float64   `json:"dataUsedMb"`
 }
 
-func (s *NetPilotService) lookupWanIP(ifaceName string, ifaceIdx int, localIP net.IP) (string, string, string) {
+func (s *NetPilotService) lookupWanIP(ifaceName string, ifaceIdx int, localIP net.IP) cachedWAN {
 	if localIP == nil || localIP.IsLoopback() || localIP.IsLinkLocalUnicast() {
-		return "", "", ""
+		return cachedWAN{}
 	}
-	s.wanMu.RLock()
+	s.wanMu.Lock()
+	defer s.wanMu.Unlock()
 	c, ok := s.wanCache[ifaceName]
-	s.wanMu.RUnlock()
 
+	if c.source != localIP.String() {
+		c, ok = cachedWAN{}, false
+	}
 	if ok && time.Since(c.at) < 2*time.Minute {
-		return c.ip, c.isp, c.loc
+		return c
 	}
 
-	// Probe asynchronously so GetInterfaces() returns in < 2ms
+	c = cachedWAN{source: localIP.String(), pending: true, at: time.Now()}
+	s.wanCache[ifaceName] = c
 	go func(name string, idx int, ip net.IP) {
-		s.wanMu.Lock()
-		if existing, exists := s.wanCache[name]; exists && time.Since(existing.at) < 30*time.Second {
-			s.wanMu.Unlock()
-			return
-		}
-		// Mark in-flight timestamp
-		s.wanCache[name] = cachedWAN{ip: c.ip, isp: c.isp, loc: c.loc, at: time.Now()}
-		s.wanMu.Unlock()
-
+		result := cachedWAN{source: ip.String()}
+		defer func() {
+			s.wanMu.Lock()
+			defer s.wanMu.Unlock()
+			if current := s.wanCache[name]; current.source == result.source && current.at == c.at {
+				result.at = time.Now()
+				s.wanCache[name] = result
+			}
+		}()
 		dialer := &net.Dialer{
 			LocalAddr: &net.TCPAddr{IP: ip},
-			Control:   nics.ForceEgress(idx, false),
+			Control:   nics.ForceEgress(idx, ip.To4() == nil),
 			Timeout:   2500 * time.Millisecond,
 		}
 		tr := &http.Transport{
@@ -416,41 +423,32 @@ func (s *NetPilotService) lookupWanIP(ifaceName string, ifaceIdx int, localIP ne
 				City    string `json:"city"`
 				Country string `json:"country"`
 			}
-			if json.Unmarshal(b, &data) == nil && data.IP != "" {
+			if resp.StatusCode == http.StatusOK && json.Unmarshal(b, &data) == nil && net.ParseIP(strings.TrimSpace(data.IP)) != nil {
 				loc := data.Country
 				if data.City != "" && data.Country != "" {
 					loc = data.City + ", " + data.Country
 				}
-				s.wanMu.Lock()
-				s.wanCache[name] = cachedWAN{
-					ip:  strings.TrimSpace(data.IP),
-					isp: strings.TrimSpace(data.Org),
-					loc: loc,
-					at:  time.Now(),
-				}
-				s.wanMu.Unlock()
+				result.ip, result.isp, result.loc = strings.TrimSpace(data.IP), strings.TrimSpace(data.Org), loc
 				return
 			}
 		}
 
-		// Fallback to Cloudflare trace or ipify
+		// Fallback to a plain IP address when provider data is unavailable.
 		for _, url := range []string{"https://api.ipify.org", "https://icanhazip.com"} {
 			resp2, err2 := client.Get(url)
 			if err2 == nil && resp2 != nil {
 				b, _ := io.ReadAll(io.LimitReader(resp2.Body, 256))
 				resp2.Body.Close()
 				wanStr := strings.TrimSpace(string(b))
-				if net.ParseIP(wanStr) != nil {
-					s.wanMu.Lock()
-					s.wanCache[name] = cachedWAN{ip: wanStr, at: time.Now()}
-					s.wanMu.Unlock()
+				if resp2.StatusCode == http.StatusOK && net.ParseIP(wanStr) != nil {
+					result.ip = wanStr
 					return
 				}
 			}
 		}
 	}(ifaceName, ifaceIdx, localIP)
 
-	return c.ip, c.isp, c.loc
+	return c
 }
 
 var pingTimeRe = regexp.MustCompile(`(?i)time[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms`)
@@ -635,32 +633,40 @@ func (s *NetPilotService) sampleLatencies() {
 	wg.Wait()
 }
 
-func (s *NetPilotService) startLatencyProbes() {
-	s.latencyOnce.Do(func() {
-		go func() {
-			s.sampleLatencies()
-			ticker := time.NewTicker(12 * time.Second)
-			defer ticker.Stop()
-			for range ticker.C {
-				s.sampleLatencies()
-			}
-		}()
-	})
+func (s *NetPilotService) latencyLoop(ctx context.Context) {
+	ticker := time.NewTicker(12 * time.Second)
+	defer ticker.Stop()
+	for {
+		s.sampleLatencies()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
-// GetInterfaces returns real system interfaces and live throughput.
+// GetInterfaces returns the local adapter snapshot without any WAN discovery.
 func (s *NetPilotService) GetInterfaces() []InterfaceInfo {
+	return s.interfaces(false)
+}
+
+func (s *NetPilotService) interfaces(showWAN bool) []InterfaceInfo {
 	// Always return a non-nil slice: the frontend treats a JSON null as "backend has no
 	// data" and would refuse to render, which previously hid every adapter (and, because
 	// the dashboard loads its data in one batch, every process too) on a host whose
 	// adapters were all filtered out.
 	out := make([]InterfaceInfo, 0, 8)
-	s.startLatencyProbes()
 	defaultIP := defaultRouteLocalIP()
 	virtualMap := nics.VirtualAdapterMap()
-
-	// Read real host network counters first
-	_ = s.analytics.SampleHostNICs()
+	uplinks := map[string]engine.SlotStats{}
+	if s.netmergeCtrl != nil {
+		for _, link := range s.netmergeCtrl.Uplinks() {
+			if link.Present {
+				uplinks[link.Name] = link
+			}
+		}
+	}
 
 	nicSnap, _ := s.analytics.Snapshot()
 	nicMetrics := make(map[string]analytics.NICMetric)
@@ -733,9 +739,14 @@ func (s *NetPilotService) GetInterfaces() []InterfaceInfo {
 			continue
 		}
 
-		wanIP, isp, loc := "", "", ""
-		if isUp && localV4 != nil {
-			wanIP, isp, loc = s.lookupWanIP(ifc.Name, ifc.Index, localV4)
+		var wan cachedWAN
+		uplink, eligible := uplinks[ifc.Name]
+		if showWAN && isUp && !nics.IsVirtualName(ifc.Name) {
+			probeIP := localV4
+			if probeIP == nil {
+				probeIP = localV6
+			}
+			wan = s.lookupWanIP(ifc.Name, ifc.Index, probeIP)
 		}
 
 		linkSt := "UP"
@@ -771,6 +782,12 @@ func (s *NetPilotService) GetInterfaces() []InterfaceInfo {
 				(localV6 != nil && localV6.Equal(defaultIP))
 		}
 		routerMs, webMs := s.lookupLatency(ifc.Name)
+		if eligible {
+			rxLimit, txLimit = uplink.LimitMbps, uplink.LimitMbps
+			if uplink.LatencyMs > 0 {
+				webMs = uplink.LatencyMs
+			}
+		}
 
 		label := labelMap[ifc.Name]
 		displayName := ifc.Name
@@ -783,9 +800,11 @@ func (s *NetPilotService) GetInterfaces() []InterfaceInfo {
 			Label:           label,
 			DisplayName:     displayName,
 			IP:              ipStr,
-			WanIP:           wanIP,
-			ISP:             isp,
-			Location:        loc,
+			WanIP:           wan.ip,
+			WanPending:      wan.pending,
+			ISP:             wan.isp,
+			Location:        wan.loc,
+			Eligible:        eligible,
 			IsUp:            isUp,
 			IsHardware:      len(ifc.HardwareAddr) > 0 && !isVirtual,
 			IsDefault:       isDefault,
@@ -853,7 +872,6 @@ func (s *NetPilotService) DiscoverApplications() []apps.ProcessInfo {
 
 // GetAnalyticsSnapshot returns current metrics and time series points.
 func (s *NetPilotService) GetAnalyticsSnapshot() map[string]interface{} {
-	_ = s.analytics.SampleHostNICs()
 	nics, appStats := s.analytics.Snapshot()
 	history := s.analytics.GetHistory()
 	var pt analytics.TimeSeriesPoint
@@ -2038,6 +2056,7 @@ func (s *NetPilotService) SendTestNotification() notificationDelivery {
 func (s *NetPilotService) StartMonitors(ctx context.Context) {
 	s.monitorOnce.Do(func() {
 		go s.monitorLoop(ctx)
+		go s.latencyLoop(ctx)
 	})
 }
 
@@ -2511,7 +2530,8 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case path == "interfaces":
-		_ = json.NewEncoder(w).Encode(s.GetInterfaces())
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(s.interfaces(r.URL.Query().Get("wan") == "1"))
 
 	case path == "applications":
 		_ = json.NewEncoder(w).Encode(s.DiscoverApplications())

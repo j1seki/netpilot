@@ -338,6 +338,22 @@ func (c *Controller) IsForwarding() bool {
 	return ok
 }
 
+// Uplinks returns the scheduler's current adapter list without loading
+// binary information or sign-in settings on every telemetry tick.
+func (c *Controller) Uplinks() []engine.SlotStats {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if !c.tunOn {
+		if st, ok := state.Read(c.stateDir); ok && st.NICs != nil {
+			return st.NICs
+		}
+	}
+	if c.sched == nil {
+		return nil
+	}
+	return c.sched.Snapshot()
+}
+
 // SystemRoute returns the active tunnel and the links its desktop rules
 // can use. A nil map means the system tunnel does not run these rules.
 // An empty map means the rules are active but no link is usable.

@@ -4,9 +4,11 @@ package analytics
 
 import (
 	"bufio"
+	"maps"
 	"net"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -71,7 +73,10 @@ func (c *Collector) RecordNICSample(name string, totalIn, totalOut int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	now := time.Now()
+	c.recordNICLocked(name, totalIn, totalOut, time.Now())
+}
+
+func (c *Collector) recordNICLocked(name string, totalIn, totalOut int64, now time.Time) {
 	m, ok := c.nicStats[name]
 	if !ok {
 		c.nicStats[name] = &NICMetric{
@@ -98,8 +103,8 @@ func (c *Collector) RecordNICSample(name string, totalIn, totalOut int64) {
 		deltaOut = 0
 	}
 
-	rxMbps := (float64(deltaIn*8) / deltaSec) / 1000000.0
-	txMbps := (float64(deltaOut*8) / deltaSec) / 1000000.0
+	rxMbps := (float64(deltaIn) * 8 / deltaSec) / 1000000.0
+	txMbps := (float64(deltaOut) * 8 / deltaSec) / 1000000.0
 
 	m.BytesIn = totalIn
 	m.BytesOut = totalOut
@@ -116,10 +121,11 @@ func (c *Collector) RecordNICSample(name string, totalIn, totalOut int64) {
 	// Record positive byte deltas to SQLite monthly and daily history so Usage &
 	// History can show this month, last week and today from real counters.
 	if c.database != nil && (deltaIn > 0 || deltaOut > 0) {
-		_ = c.database.RecordMonthlyUsage("", name, "system", deltaIn, deltaOut)
-		_ = c.database.RecordDailyUsage("", name, "system", deltaIn, deltaOut)
+		_ = c.database.RecordMonthlyUsage(now.Format("2006-01"), name, "system", deltaIn, deltaOut)
+		_ = c.database.RecordDailyUsage(now.Format("2006-01-02"), name, "system", deltaIn, deltaOut)
 	}
 }
+
 func (c *Collector) RecordAppUsage(appName string, bytesIn, bytesOut int64, durationSec float64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -148,24 +154,38 @@ func (c *Collector) Snapshot() ([]NICMetric, []AppMetric) {
 	defer c.mu.RUnlock()
 
 	nics := make([]NICMetric, 0, len(c.nicStats))
-	for _, m := range c.nicStats {
-		nics = append(nics, *m)
+	for _, name := range slices.Sorted(maps.Keys(c.nicStats)) {
+		nics = append(nics, *c.nicStats[name])
 	}
 
 	apps := make([]AppMetric, 0, len(c.appStats))
-	for _, a := range c.appStats {
-		apps = append(apps, *a)
+	for _, name := range slices.Sorted(maps.Keys(c.appStats)) {
+		apps = append(apps, *c.appStats[name])
 	}
 
 	return nics, apps
 }
 
-// PushHistoryPoint adds a combined snapshot for live graphs.
-func (c *Collector) PushHistoryPoint() TimeSeriesPoint {
+type counters struct{ in, out int64 }
+
+// recordBatch publishes exactly one consistent sample per timer tick. A
+// disconnected adapter loses its baseline so that its return cannot cause
+// a spike. NetPilot's own TUN carries copies of traffic already on uplinks.
+func (c *Collector) recordBatch(batch map[string]counters, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for name := range c.nicStats {
+		if _, ok := batch[name]; !ok {
+			delete(c.nicStats, name)
+		}
+	}
+	for name, counter := range batch {
+		if strings.EqualFold(name, "net-merge") || name == "lo" || name == "lo0" || runtime.GOOS == "darwin" && strings.HasPrefix(name, "utun") {
+			continue
+		}
+		c.recordNICLocked(name, counter.in, counter.out, now)
+	}
 
-	now := time.Now()
 	totalRx := 0.0
 	totalTx := 0.0
 	byNic := make(map[string]float64)
@@ -187,8 +207,6 @@ func (c *Collector) PushHistoryPoint() TimeSeriesPoint {
 	if len(c.history) > c.maxHistory {
 		c.history = c.history[len(c.history)-c.maxHistory:]
 	}
-
-	return point
 }
 
 // GetHistory returns time-series history points.
@@ -205,22 +223,21 @@ func (c *Collector) GetHistory() []TimeSeriesPoint {
 func (c *Collector) SampleHostNICs() error {
 	if runtime.GOOS == "linux" {
 		return c.SampleLinuxNetDev()
-	} else if runtime.GOOS == "windows" {
-		return c.sampleWindowsNet()
 	}
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return err
 	}
+	batch := make(map[string]counters, len(ifaces))
 	for _, ifc := range ifaces {
 		if ifc.Flags&net.FlagLoopback != 0 {
 			continue
 		}
 		if in, out, ok := nics.Octets(ifc.Index); ok {
-			c.RecordNICSample(ifc.Name, int64(in), int64(out))
+			batch[ifc.Name] = counters{int64(in), int64(out)}
 		}
 	}
-	c.PushHistoryPoint()
+	c.recordBatch(batch, time.Now())
 	return nil
 }
 
@@ -238,6 +255,7 @@ func (c *Collector) SampleLinuxNetDev() error {
 		return nil
 	}
 
+	batch := make(map[string]counters)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		parts := strings.SplitN(line, ":", 2)
@@ -245,9 +263,6 @@ func (c *Collector) SampleLinuxNetDev() error {
 			continue
 		}
 		iface := strings.TrimSpace(parts[0])
-		if iface == "lo" {
-			continue // loopback traffic is local, not internet usage
-		}
 		fields := strings.Fields(parts[1])
 		if len(fields) < 9 {
 			continue
@@ -255,9 +270,12 @@ func (c *Collector) SampleLinuxNetDev() error {
 		rxBytes, errRx := strconv.ParseInt(fields[0], 10, 64)
 		txBytes, errTx := strconv.ParseInt(fields[8], 10, 64)
 		if errRx == nil && errTx == nil {
-			c.RecordNICSample(iface, rxBytes, txBytes)
+			batch[iface] = counters{rxBytes, txBytes}
 		}
 	}
-	c.PushHistoryPoint()
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	c.recordBatch(batch, time.Now())
 	return nil
 }

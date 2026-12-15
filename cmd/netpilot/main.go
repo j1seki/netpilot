@@ -213,7 +213,16 @@ func main() {
 		<-trafficDone
 	}()
 
+	// UI and API consumers read a shared snapshot. More windows or open
+	// event streams must never increase the graph or accounting frequency.
+	_ = analyticsCol.SampleHostNICs()
+	metricsDone := make(chan struct{})
+	defer func() {
+		cancel()
+		<-metricsDone
+	}()
 	go func() {
+		defer close(metricsDone)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
@@ -225,7 +234,6 @@ func main() {
 			}
 		}
 	}()
-	go service.GetInterfaces()
 	service.StartMonitors(ctx)
 
 	// The desktop primarily uses the Wails route. Keep the loopback API for

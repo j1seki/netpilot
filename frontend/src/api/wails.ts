@@ -51,6 +51,8 @@ export interface InterfaceInfo {
   displayName?: string;
   ip: string;
   wanIp?: string;
+  wanPending?: boolean;
+  eligible?: boolean;
   isp?: string;
   location?: string;
   isUp: boolean;
@@ -716,8 +718,8 @@ export const api = {
     return requireApi(res, 'mode');
   },
 
-  async getInterfaces(): Promise<InterfaceInfo[]> {
-    const res = await fetchApi<InterfaceInfo[]>('interfaces');
+  async getInterfaces(showWan = false): Promise<InterfaceInfo[]> {
+    const res = await fetchApi<InterfaceInfo[]>(showWan ? 'interfaces?wan=1' : 'interfaces');
     return requireApi(res, 'interfaces');
   },
 
