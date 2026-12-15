@@ -640,6 +640,8 @@ export interface SpeedtestResult {
 }
 
 export interface SpeedtestRequest {
+  id?: string;
+  adapters?: string[];
   durationSec?: number;
   streams?: number;
   downUrl?: string;
@@ -1192,6 +1194,15 @@ export const api = {
       body: JSON.stringify(req),
     });
     return requireApi(res, 'speedtest/run');
+  },
+
+  async cancelSpeedtest(id: string): Promise<boolean> {
+    const res = await fetchApi<{cancelled: boolean}>('speedtest/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    return requireApi(res, 'speedtest/cancel').cancelled;
   },
 
   // Connection profiles

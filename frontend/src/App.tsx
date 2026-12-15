@@ -335,7 +335,7 @@ export const App: React.FC = () => {
         )}
         {visitedTabs.connectivity && (
           <div style={{ display: currentTab === 'connectivity' ? 'block' : 'none' }}>
-            <ConnectivityView initialTTL={openTTL} />
+            <ConnectivityView active={view === 'advanced' && currentTab === 'connectivity'} initialTTL={openTTL} />
           </div>
         )}
         {visitedTabs.rules && (

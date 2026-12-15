@@ -750,3 +750,10 @@ button:disabled {
 .mobile-saved-profiles { display: grid; gap: 6px; }
 .mobile-saved-profiles > div { display: flex; align-items: center; justify-content: flex-start; gap: 6px; }
 .mobile-saved-profiles > div > div { flex: 1; }
+
+.benchmark-controls { align-items: flex-end; font-size: 12px; gap: 12px; margin-bottom: 10px; }
+.benchmark-controls label:not(.mobile-check) { display: grid; gap: 4px; min-width: 0; }
+.benchmark-controls select { width: 100%; }
+.benchmark-controls .mobile-check { min-height: 30px; }
+.benchmark-results { margin-top: 12px; overflow-x: auto; }
+.benchmark-failure { color: var(--text-danger); font-size: 11.5px; white-space: normal; }

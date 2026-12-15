@@ -1,15 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   api, type ConnectionProfile, type HotspotStatus, type InterfaceInfo,
-  type MobileTunnelSettings, type NetMergeStatus, type SpeedtestResult,
+  type MobileTunnelSettings, type NetMergeStatus,
 } from '../api/wails';
+import { SpeedTest } from '../components/SpeedTest';
 import { TTLView } from './TTLView';
-import { RefreshCw, RotateCcw, Save, Smartphone, Trash2, Zap } from 'lucide-react';
+import { RefreshCw, RotateCcw, Save, Smartphone, Trash2 } from 'lucide-react';
 
-const gradeColors: Record<string, string> = {
-  A: 'var(--accent-primary)', B: 'var(--text-info)', C: 'var(--text-warning)', D: 'var(--text-warning)', F: 'var(--text-danger)',
-};
-const fmtMbps = (value: number) => value >= 1 ? `${value.toFixed(1)} Mbps` : `${Math.round(value * 1000)} Kbps`;
 const ipv6Label = (value: string) => value === 'off' ? 'IPv4 only' : value === 'on' ? 'IPv6 enabled' : 'Automatic';
 const schedulingLabel = (value: string) => value === 'low-latency' ? 'Prefer lower latency' : 'Balanced';
 
@@ -55,7 +52,7 @@ function SettingRow({ label, current, description, children }: { label: string; 
   </div>;
 }
 
-export function ConnectivityView({ initialTTL = false }: { initialTTL?: boolean }) {
+export function ConnectivityView({ active, initialTTL = false }: { active: boolean; initialTTL?: boolean }) {
   const [ttlVisited, setTTLVisited] = useState(initialTTL);
   const [hotspot, setHotspot] = useState<HotspotStatus | null>(null);
   const [status, setStatus] = useState<NetMergeStatus | null>(null);
@@ -67,10 +64,6 @@ export function ConnectivityView({ initialTTL = false }: { initialTTL?: boolean 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [speedResults, setSpeedResults] = useState<SpeedtestResult[]>([]);
-  const [speedRunning, setSpeedRunning] = useState(false);
-  const [duration, setDuration] = useState(5);
-  const [includeMerged, setIncludeMerged] = useState(true);
   const request = useRef(0);
 
   const load = async () => {
@@ -87,15 +80,17 @@ export function ConnectivityView({ initialTTL = false }: { initialTTL?: boolean 
   };
 
   useEffect(() => {
+    if (!active) return;
     void load();
     const timer = setInterval(load, 5000);
     return () => { request.current++; clearInterval(timer); };
-  }, []);
+  }, [active]);
 
   const config = status?.config;
   const saved = config && hotspot ? makeDraft(config, hotspot.status.adapters?.[0], hotspot.status.autoApply, hotspot.status.profile) : null;
   const desired = draft ?? saved;
-  const connected = interfaces.filter(link => link.isUp && !link.isVirtual && link.ip);
+  const present = new Set(status?.nics?.filter(nic => nic.Present).map(nic => nic.Name));
+  const connected = interfaces.filter(link => link.isUp && link.ip && (!link.isVirtual || present.has(link.name)));
   const candidates = connected.filter(link => hotspot?.adapters.includes(link.name));
   const selectedConnected = !desired?.adapter || connected.some(link => link.name === desired.adapter);
   const defaultLink = connected.find(link => link.isDefault);
@@ -118,18 +113,6 @@ export function ConnectivityView({ initialTTL = false }: { initialTTL?: boolean 
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const runSpeedtest = async () => {
-    setSpeedRunning(true);
-    setError('');
-    try {
-      setSpeedResults(await api.runSpeedtest({ durationSec: duration, streams: 4, includeMerged, maxMB: 10 }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSpeedRunning(false);
     }
   };
 
@@ -286,76 +269,6 @@ export function ConnectivityView({ initialTTL = false }: { initialTTL?: boolean 
       {ttlVisited && <TTLView />}
     </details>
 
-      <details className="card mobile-details">
-        <summary>Link speed &amp; bufferbloat</summary>
-        <div className="card-title">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <select
-              className="form-input"
-              value={duration}
-              onChange={e => setDuration(Number(e.target.value))}
-              style={{ width: '84px', padding: '4px 7px', fontSize: '11px' }}
-            >
-              <option value={3}>3 s</option>
-              <option value={5}>5 s</option>
-              <option value={10}>10 s</option>
-            </select>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', color: 'var(--text-secondary)' }}>
-              <input type="checkbox" checked={includeMerged} onChange={e => setIncludeMerged(e.target.checked)} />
-              Merged pool
-            </label>
-            <button className="btn btn-primary btn-sm" onClick={runSpeedtest} disabled={speedRunning}>
-              <Zap size={12} />
-              <span>{speedRunning ? 'Measuring…' : 'Run speedtest'}</span>
-            </button>
-          </div>
-        </div>
-
-        {speedResults.length === 0 ? (
-          <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-            Each adapter is measured through its own interface, so the numbers reflect that link
-            rather than whichever route the OS would pick. The merged run goes through the local
-            SOCKS5 front-end.
-          </div>
-        ) : (
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Adapter</th>
-                <th>Download</th>
-                <th>Upload</th>
-                <th>Idle</th>
-                <th>Loaded</th>
-                <th>Bufferbloat</th>
-              </tr>
-            </thead>
-            <tbody>
-              {speedResults.map(r => (
-                <tr key={r.adapter}>
-                  <td style={{ fontWeight: 600 }}>{r.adapter}</td>
-                  <td className="font-mono">{fmtMbps(r.downMbps)}</td>
-                  <td className="font-mono">{fmtMbps(r.upMbps)}</td>
-                  <td className="font-mono">{r.idleMs > 0 ? `${r.idleMs.toFixed(0)} ms` : '—'}</td>
-                  <td className="font-mono">{r.loadedMs > 0 ? `${r.loadedMs.toFixed(0)} ms` : '—'}</td>
-                  <td>
-                    {r.error ? (
-                      <span style={{ color: 'var(--text-danger)', fontSize: '10.5px' }}>{r.error}</span>
-                    ) : (
-                      <span className="status-pill" style={{ color: (gradeColors[r.grade] || 'var(--text-secondary)'), borderColor: (gradeColors[r.grade] || 'var(--text-secondary)') }}>
-                        {r.grade} · +{Math.round(r.bufferbloatMs)} ms
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        <p style={{ margin: '8px 0 0', color: 'var(--text-secondary)', fontSize: '11px' }}>
-          Benchmarks measure link performance and may use mobile data.
-        </p>
-      </details>
-
-
+    <SpeedTest links={connected.filter(link => present.has(link.name))} selected={desired?.adapter || ''} proxyReady={!!status?.socksRunning} />
   </div>;
 }

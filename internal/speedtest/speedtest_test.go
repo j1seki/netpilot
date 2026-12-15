@@ -111,11 +111,12 @@ func TestConcurrentDownloadStreamsShareByteBudget(t *testing.T) {
 	var remaining int64
 	var total atomic.Int64
 	atomic.StoreInt64(&remaining, budgetBytes)
-	results := make(chan float64, 8)
+	results := make(chan struct{}, 8)
 	done := make(chan struct{})
 	for i := 0; i < cap(results); i++ {
 		go func() {
-			results <- downloadStream(ctx, client, srv.URL, &total, &remaining)
+			downloadStream(ctx, client, srv.URL, &total, &remaining, func() {})
+			results <- struct{}{}
 		}()
 	}
 	for i := 0; i < cap(results); i++ {
@@ -167,5 +168,54 @@ func TestGrade(t *testing.T) {
 		if got := Grade(in); got != want {
 			t.Errorf("Grade(%v) = %s, want %s", in, got, want)
 		}
+	}
+}
+
+func TestHTTPFailuresDoNotEarnGrades(t *testing.T) {
+	for _, broken := range []string{"/idle", "/down", "/up"} {
+		t.Run(broken, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if r.URL.Path == broken {
+					http.Error(w, "Link unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				_, _ = w.Write(make([]byte, 8192))
+			}))
+			defer server.Close()
+			result := RunAdapter(t.Context(), Adapter{Name: "wired"}, Options{Duration: time.Second, Streams: 1, MaxBytes: 8192, DownURL: server.URL + "/down", UpURL: server.URL + "/up", PingURL: server.URL + "/idle"})
+			if result.Error == "" || result.Grade != "" || broken == "/down" && result.DownMbps != 0 || broken == "/up" && result.UpMbps != 0 || broken == "/idle" && result.IdleMs != 0 {
+				t.Fatalf("reported success after failed %s: %+v", broken, result)
+			}
+		})
+	}
+}
+
+func TestLatencyIsMeasuredWhileDownloading(t *testing.T) {
+	var busy atomic.Bool
+	var measured atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/down":
+			busy.Store(true)
+			defer busy.Store(false)
+			_, _ = w.Write(make([]byte, 4096))
+			w.(http.Flusher).Flush()
+			time.Sleep(65 * time.Millisecond)
+			_, _ = w.Write(make([]byte, 4096))
+		case "/ping":
+			if busy.Load() {
+				measured.Store(true)
+				time.Sleep(20 * time.Millisecond)
+			}
+			_, _ = w.Write([]byte("ok"))
+		case "/up":
+			_, _ = io.Copy(io.Discard, r.Body)
+		}
+	}))
+	defer server.Close()
+	result := RunAdapter(t.Context(), Adapter{Name: "wired"}, Options{Duration: time.Second, Streams: 1, MaxBytes: 8192, DownURL: server.URL + "/down", UpURL: server.URL + "/up", PingURL: server.URL + "/ping"})
+	if result.Error != "" || !measured.Load() || result.LoadedMs < 18 {
+		t.Fatalf("no concurrent ping: %+v", result)
 	}
 }

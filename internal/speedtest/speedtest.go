@@ -91,12 +91,17 @@ type Result struct {
 func RunAdapter(ctx context.Context, a Adapter, opts Options) Result {
 	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
 		var local net.Addr
+		ipv6 := a.IP != nil && a.IP.To4() == nil
 		if a.IP != nil {
 			local = &net.TCPAddr{IP: a.IP}
+			network = "tcp4"
+			if ipv6 {
+				network = "tcp6"
+			}
 		}
 		d := net.Dialer{
 			LocalAddr: local,
-			Control:   nics.ForceEgress(a.Index, false),
+			Control:   nics.ForceEgress(a.Index, ipv6),
 			Timeout:   8 * time.Second,
 		}
 		return d.DialContext(ctx, network, addr)
@@ -126,9 +131,6 @@ func run(parent context.Context, name string, dial dialFunc, opts Options) Resul
 		res.Adapter = "direct"
 	}
 
-	ctx, cancel := context.WithTimeout(parent, opts.Duration)
-	defer cancel()
-
 	transport := &http.Transport{
 		DialContext:         dial,
 		DisableCompression:  true,
@@ -137,34 +139,53 @@ func run(parent context.Context, name string, dial dialFunc, opts Options) Resul
 	client := &http.Client{Transport: transport}
 	defer transport.CloseIdleConnections()
 
-	res.IdleMs = ping(ctx, client, opts.PingURL)
+	// Compare the same small request on the same warm connection both
+	// before and during the download. Time to the first byte of a large
+	// transfer includes a fresh TLS handshake and is not a latency sample.
+	pingTransport := transport.Clone()
+	defer pingTransport.CloseIdleConnections()
+	pingClient := &http.Client{Transport: pingTransport}
+	idleCtx, idleCancel := context.WithTimeout(parent, opts.Duration)
+	res.IdleMs = ping(idleCtx, pingClient, opts.PingURL, nil)
+	idleCancel()
 
+	ctx, cancel := context.WithTimeout(parent, opts.Duration)
+	defer cancel()
 	var downloaded atomic.Int64
 	budget := opts.MaxBytes
 	var wg sync.WaitGroup
 	downStart := time.Now()
-	loadedCh := make(chan float64, opts.Streams)
-	for i := 0; i < opts.Streams; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			loadedCh <- downloadStream(ctx, client, opts.DownURL, &downloaded, &budget)
-		}()
+	busy, finished := make(chan struct{}), make(chan struct{})
+	started := sync.OnceFunc(func() { close(busy) })
+	for range opts.Streams {
+		wg.Go(func() { downloadStream(ctx, client, opts.DownURL, &downloaded, &budget, started) })
 	}
-	wg.Wait()
-	close(loadedCh)
-	downElapsed := time.Since(downStart).Seconds()
-	sumLoaded, n := 0.0, 0
-	for v := range loadedCh {
-		if v > 0 {
-			sumLoaded += v
-			n++
+	var downElapsed float64
+	go func() {
+		wg.Wait()
+		downElapsed = time.Since(downStart).Seconds()
+		close(finished)
+	}()
+	select {
+	case <-busy:
+		res.LoadedMs = ping(ctx, pingClient, opts.PingURL, finished)
+	case <-finished:
+		// Very small local transfers can finish before this goroutine runs.
+		if downloaded.Load() > 0 {
+			res.LoadedMs = ping(ctx, pingClient, opts.PingURL, finished)
 		}
 	}
-	if n > 0 {
-		res.LoadedMs = sumLoaded / float64(n)
-	}
+	<-finished
 	res.DownMbps = mbps(downloaded.Load(), downElapsed)
+	cancel()
+	if parent.Err() != nil {
+		res.Error = "Speed test cancelled"
+		return res
+	}
+	if res.DownMbps <= 0 {
+		res.Error = "Download throughput was not measured"
+		return res
+	}
 
 	// Use a separate connection pool for uploads. A stale download connection
 	// can fail as a POST starts, and the transport cannot safely replay its body.
@@ -175,19 +196,23 @@ func run(parent context.Context, name string, dial dialFunc, opts Options) Resul
 
 	upCtx, upCancel := context.WithTimeout(parent, opts.Duration)
 	defer upCancel()
-	var up sum
+	var up atomic.Int64
 	upBudget := opts.MaxBytes
 	upStart := time.Now()
 	for i := 0; i < opts.Streams; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			up.n.Add(uploadStream(upCtx, uploadClient, opts.UpURL, &upBudget))
+			up.Add(uploadStream(upCtx, uploadClient, opts.UpURL, &upBudget))
 		}()
 	}
 	wg.Wait()
-	res.UpMbps = mbps(up.n.Load(), time.Since(upStart).Seconds())
+	res.UpMbps = mbps(up.Load(), time.Since(upStart).Seconds())
 
+	if parent.Err() != nil {
+		res.Error = "Speed test cancelled"
+		return res
+	}
 	if res.IdleMs <= 0 || res.LoadedMs <= 0 {
 		res.Error = "No bufferbloat grade: idle or loaded latency was not measured"
 		return res
@@ -203,8 +228,6 @@ func run(parent context.Context, name string, dial dialFunc, opts Options) Resul
 	res.Grade = Grade(res.BufferbloatMs)
 	return res
 }
-
-type sum struct{ n atomic.Int64 }
 
 func mbps(bytes int64, seconds float64) float64 {
 	if seconds <= 0 {
@@ -229,10 +252,19 @@ func Grade(extraMs float64) string {
 	}
 }
 
-func ping(ctx context.Context, client *http.Client, url string) float64 {
+func ping(ctx context.Context, client *http.Client, url string, finished <-chan struct{}) float64 {
 	var total float64
 	var n int
 	for i := 0; i < 4; i++ {
+		if finished != nil && i > 0 {
+			select {
+			case <-finished:
+				return total / float64(max(n, 1))
+			case <-ctx.Done():
+				return total / float64(max(n, 1))
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
 		start := time.Now()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, withBuster(url, i), nil)
 		if err != nil {
@@ -243,27 +275,32 @@ func ping(ctx context.Context, client *http.Client, url string) float64 {
 		if err != nil {
 			break
 		}
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
+		if err != nil || resp.StatusCode/100 != 2 {
+			break
+		}
+		if i == 0 && finished == nil {
+			continue
+		} // warm the connection
 		total += float64(time.Since(start)) / float64(time.Millisecond)
 		n++
 	}
-	if n == 0 {
-		return 0
-	}
-	return total / float64(n)
+	return total / float64(max(n, 1))
 }
 
-func downloadStream(ctx context.Context, client *http.Client, url string, total *atomic.Int64, budget *int64) float64 {
-	var latencyTotal float64
-	var latencyN int
+func downloadStream(ctx context.Context, client *http.Client, url string, total *atomic.Int64, budget *int64, started func()) {
 	for i := 0; ctx.Err() == nil; i++ {
 		reserved := reserveBudget(budget, 1<<20)
 		if reserved <= 0 {
 			break
 		}
-		start := time.Now()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, withBuster(url, i), nil)
+		target := url
+		if url == DefaultOptions().DownURL {
+			// Request just the reserved amount to avoid wasting mobile data.
+			target = fmt.Sprintf("https://speed.cloudflare.com/__down?bytes=%d", reserved)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, withBuster(target, i), nil)
 		if err != nil {
 			atomic.AddInt64(budget, reserved)
 			break
@@ -274,15 +311,12 @@ func downloadStream(ctx context.Context, client *http.Client, url string, total 
 			atomic.AddInt64(budget, reserved)
 			break
 		}
-		if ctx.Err() == nil {
-			latencyTotal += float64(time.Since(start)) / float64(time.Millisecond)
-			latencyN++
-		}
-		if resp.StatusCode >= 400 {
+		if resp.StatusCode/100 != 2 {
 			resp.Body.Close()
 			atomic.AddInt64(budget, reserved)
 			break
 		}
+		started()
 		n, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, reserved))
 		resp.Body.Close()
 		total.Add(n)
@@ -293,7 +327,6 @@ func downloadStream(ctx context.Context, client *http.Client, url string, total 
 			break
 		}
 	}
-	return latencyTotal / float64(max(latencyN, 1))
 }
 
 type zeroReader struct{}
@@ -303,50 +336,36 @@ func (zeroReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-type countingReader struct {
-	r io.Reader
-	n *atomic.Int64
-}
-
-func (c countingReader) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	c.n.Add(int64(n))
-	return n, err
-}
-
 func uploadStream(ctx context.Context, client *http.Client, url string, budget *int64) int64 {
-	var sent atomic.Int64
-	for ctx.Err() == nil {
-		reserved := reserveBudget(budget, 1<<20)
+	var accepted int64
+	// Start small enough to get a sample even on a slow cellular uplink.
+	for chunk := int64(64 << 10); ctx.Err() == nil; chunk = min(1<<20, chunk*4) {
+		reserved := reserveBudget(budget, chunk)
 		if reserved <= 0 {
 			break
 		}
 		body := io.LimitReader(zeroReader{}, reserved)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, withBuster(url, int(sent.Load())), nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, withBuster(url, int(accepted)), body)
 		if err != nil {
-			atomic.AddInt64(budget, reserved)
 			break
 		}
-		req.Body = io.NopCloser(countingReader{r: body, n: &sent})
 		req.ContentLength = reserved
 		req.Header.Set("Content-Type", "application/octet-stream")
 		req.Header.Set("Cache-Control", "no-store")
-		before := sent.Load()
 		resp, err := client.Do(req)
-		sentNow := sent.Load() - before
-		// Request bodies are fully consumed or the request fails. Release the
-		// unused reservation in either case; consumed bytes remain charged.
-		atomic.AddInt64(budget, reserved-min(reserved, sentNow))
 		if err != nil {
 			break
 		}
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
-		if resp.StatusCode >= 400 {
+		// Keep the reservation even on failure. A rejected request may
+		// already have consumed every byte of its data allowance.
+		if err != nil || resp.StatusCode/100 != 2 {
 			break
 		}
+		accepted += reserved
 	}
-	return sent.Load()
+	return accepted
 }
 
 // reserveBudget atomically reserves up to maxBytes from a non-negative shared

@@ -41,7 +41,6 @@ import (
 	"netpilot/internal/profiles"
 	"netpilot/internal/rules"
 	"netpilot/internal/scenarios"
-	"netpilot/internal/speedtest"
 	"netpilot/internal/state"
 	"netpilot/internal/testrunner"
 	"netpilot/internal/ttlmgr"
@@ -114,6 +113,7 @@ type NetPilotService struct {
 	notificationPrefs  notificationPreferences
 	latestNotification *notificationEvent
 
+	benchmark   benchmarkRun
 	monitorOnce sync.Once
 	quotaMu     sync.Mutex
 	quotaSeen   map[string]uint64
@@ -137,18 +137,6 @@ type hotspotStatus struct {
 	PrevMTU    int                      `json:"prevMtu,omitempty"`
 	PrevIPv6   string                   `json:"prevIpv6,omitempty"`
 	PrevMobile *netmerge.MobileSettings `json:"prevMobile,omitempty"`
-}
-
-// SpeedtestResult is one link's benchmark result.
-type SpeedtestResult struct {
-	Adapter  string  `json:"adapter"`
-	DownMbps float64 `json:"downMbps"`
-	UpMbps   float64 `json:"upMbps"`
-	IdleMs   float64 `json:"idleMs"`
-	LoadedMs float64 `json:"loadedMs"`
-	BloatMs  float64 `json:"bufferbloatMs"`
-	Grade    string  `json:"grade"`
-	Error    string  `json:"error,omitempty"`
 }
 
 // NewNetPilotService constructs the centralized backend service.
@@ -1681,9 +1669,15 @@ func (s *NetPilotService) detectedTethers() []string {
 	ifaces, _ := net.Interfaces()
 	hints := nics.MobileAdapterHints()
 	result := make([]string, 0)
+	phones := map[string]bool{}
+	if s.netmergeCtrl != nil {
+		for _, link := range s.netmergeCtrl.Uplinks() {
+			phones[link.Name] = link.Present && link.Phone
+		}
+	}
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagLoopback == 0 &&
-			(hints[iface.Index] || hotspot.IsTether(iface.Name)) && !nics.IsVirtualName(iface.Name) {
+			(phones[iface.Name] || hints[iface.Index] || hotspot.IsTether(iface.Name)) && !nics.IsVirtualName(iface.Name) {
 			result = append(result, iface.Name)
 		}
 	}
@@ -1705,9 +1699,10 @@ func (s *NetPilotService) saveMobileSettings(req mobileSettingsRequest) (hotspot
 	var adapters []string
 	if req.Adapter != "" {
 		iface, err := net.InterfaceByName(req.Adapter)
-		if err != nil || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 ||
-			len(iface.HardwareAddr) == 0 || nics.IsVirtualName(req.Adapter) || nics.VirtualAdapterMap()[iface.Index] != "" {
-			return hotspotStatus{}, fmt.Errorf("select a connected physical hotspot adapter")
+		_, eligible := s.benchmarkAdapter(req.Adapter)
+		if err != nil || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || nics.IsVirtualName(req.Adapter) ||
+			!eligible && (len(iface.HardwareAddr) == 0 || nics.VirtualAdapterMap()[iface.Index] != "") {
+			return hotspotStatus{}, fmt.Errorf("select a connected hotspot adapter")
 		}
 		adapters = []string{iface.Name}
 	}
@@ -1874,101 +1869,6 @@ func (s *NetPilotService) SetHotspotAutoApply(enabled bool) (hotspotStatus, erro
 	next.AutoApply = enabled
 	err := s.saveHotspotLocked(next)
 	return s.hotspot, err
-}
-
-// -----------------------------------------
-// Speedtest
-// -----------------------------------------
-
-// SpeedtestRequest configures a benchmark run.
-type SpeedtestRequest struct {
-	DurationSec   int    `json:"durationSec"`
-	Streams       int    `json:"streams"`
-	DownURL       string `json:"downUrl"`
-	UpURL         string `json:"upUrl"`
-	PingURL       string `json:"pingUrl"`
-	MaxMB         int    `json:"maxMB"`
-	IncludeMerged bool   `json:"includeMerged"`
-}
-
-// RunSpeedtest benchmarks each adapter individually and, optionally, the merged pool.
-func (s *NetPilotService) RunSpeedtest(ctx context.Context, req SpeedtestRequest) []SpeedtestResult {
-	opts := speedtest.DefaultOptions()
-	if req.DurationSec > 0 {
-		opts.Duration = time.Duration(req.DurationSec) * time.Second
-	}
-	if req.Streams > 0 {
-		opts.Streams = req.Streams
-	}
-	if req.DownURL != "" {
-		opts.DownURL = req.DownURL
-	}
-	if req.UpURL != "" {
-		opts.UpURL = req.UpURL
-	}
-	if req.PingURL != "" {
-		opts.PingURL = req.PingURL
-	}
-	if req.MaxMB > 0 {
-		opts.MaxBytes = int64(req.MaxMB) << 20
-	}
-
-	ifaceIndex := map[string]int{}
-	if ifaces, err := net.Interfaces(); err == nil {
-		for _, ifc := range ifaces {
-			ifaceIndex[ifc.Name] = ifc.Index
-		}
-	}
-
-	var adapters []speedtest.Adapter
-	if s.netmergeCtrl != nil {
-		if st, err := s.netmergeCtrl.GetStatus(); err == nil {
-			for _, n := range st.NICs {
-				if !n.Present {
-					continue
-				}
-				// Speedtest targets are IPv4 anycast URLs, so only pin an IPv4 source address.
-				// An IPv6-only adapter is still selected by interface index, letting the OS
-				// choose a compatible source rather than failing with a family mismatch.
-				var ip net.IP
-				if p := net.ParseIP(n.IP); p != nil && p.To4() != nil {
-					ip = p
-				}
-				adapters = append(adapters, speedtest.Adapter{Name: n.Name, Index: ifaceIndex[n.Name], IP: ip})
-			}
-		}
-	}
-	if len(adapters) == 0 {
-		adapters = append(adapters, speedtest.Adapter{Name: "System Default"})
-	}
-	if len(adapters) > 4 {
-		adapters = adapters[:4]
-	}
-
-	results := make([]SpeedtestResult, 0, len(adapters)+1)
-	for _, a := range adapters {
-		if ctx.Err() != nil {
-			break
-		}
-		r := speedtest.RunAdapter(ctx, a, opts)
-		results = append(results, SpeedtestResult{
-			Adapter: r.Adapter, DownMbps: r.DownMbps, UpMbps: r.UpMbps,
-			IdleMs: r.IdleMs, LoadedMs: r.LoadedMs, BloatMs: r.BufferbloatMs,
-			Grade: r.Grade, Error: r.Error,
-		})
-	}
-
-	if req.IncludeMerged && s.netmergeCtrl != nil {
-		if st, err := s.netmergeCtrl.GetStatus(); err == nil && st.SocksRunning && st.SocksAddress != "" {
-			r := speedtest.RunProxy(ctx, st.SocksAddress, opts)
-			results = append(results, SpeedtestResult{
-				Adapter: "net-merge", DownMbps: r.DownMbps, UpMbps: r.UpMbps,
-				IdleMs: r.IdleMs, LoadedMs: r.LoadedMs, BloatMs: r.BufferbloatMs,
-				Grade: r.Grade, Error: r.Error,
-			})
-		}
-	}
-	return results
 }
 
 // -----------------------------------------
@@ -2283,7 +2183,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Action routes must never run just because a client navigated to their URL.
 	switch path {
-	case "mobile/settings", "hotspot/apply", "hotspot/revert", "hotspot/defaults", "hotspot/auto", "netmerge/scheduler", "speedtest/run", "profiles/apply",
+	case "mobile/settings", "hotspot/apply", "hotspot/revert", "hotspot/defaults", "hotspot/auto", "netmerge/scheduler", "speedtest/run", "speedtest/cancel", "profiles/apply",
 		"applications/inspect", "applications/test-route", "testrunner/run-all", "testrunner/export", "testrunner/desktop-result",
 		"clipboard/copy", "notifications/test", "notifications/system-settings", "netmerge/toggle", "netmerge/autostart", "netmerge/limit",
 		"netmerge/cleanup", "netmerge/socks", "netmerge/routing-mode", "system/console",
@@ -2377,9 +2277,24 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(s.netmergeCtrl.GetConfig())
 
+	case path == "speedtest/cancel":
+		var request struct {
+			ID string `json:"id"`
+		}
+		if !decodeAPIObject(w, r, &request) {
+			return
+		}
+		stopped := s.benchmark.stop(request.ID)
+		_ = json.NewEncoder(w).Encode(map[string]bool{"cancelled": stopped})
+
 	case path == "speedtest/run":
 		var req SpeedtestRequest
 		if !decodeAPIObject(w, r, &req) {
+			return
+		}
+		if err := req.validate(); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 			return
 		}
 		_ = json.NewEncoder(w).Encode(s.RunSpeedtest(r.Context(), req))
