@@ -3,9 +3,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api, RuleRecord } from '../api/wails';
 import { ExecutablePath } from '../components/ExecutablePath';
 import { RuleEditor, type RuleDraft } from '../components/RuleEditor';
+import { RuleAction, ruleTitle } from '../components/RuleAction';
 import {
   Plus,
-  Trash2,
   ArrowRight,
   ToggleLeft,
   ToggleRight,
@@ -20,6 +20,7 @@ import {
 
 interface ExampleRule {
   key: string;
+  title: string;
   appName: string;
   domainPattern: string;
   priority: number;
@@ -33,7 +34,8 @@ interface ExampleRule {
 const EXAMPLE_RULES: ExampleRule[] = [
   {
     key: 'video-calls',
-    appName: 'Zoom / Teams',
+    title: 'Zoom and Teams',
+    appName: '',
     domainPattern: '*.zoom.us, *.teams.microsoft.com',
     priority: 90,
     bandwidthLimitMbps: 0,
@@ -43,7 +45,8 @@ const EXAMPLE_RULES: ExampleRule[] = [
   },
   {
     key: 'streaming',
-    appName: 'Streaming apps',
+    title: 'Streaming sites',
+    appName: '',
     domainPattern: '*.netflix.com, *.googlevideo.com, *.primevideo.com',
     priority: 50,
     bandwidthLimitMbps: 0,
@@ -53,7 +56,8 @@ const EXAMPLE_RULES: ExampleRule[] = [
   },
   {
     key: 'large-downloads',
-    appName: 'Steam / qBittorrent',
+    title: 'Steam downloads',
+    appName: 'steam',
     domainPattern: '',
     priority: 30,
     bandwidthLimitMbps: 50,
@@ -106,21 +110,11 @@ export const RoutingRules: React.FC<LiveViewProps & { goToProcesses: () => void 
     }
   };
 
-  const handleDelete = async (id: string) => {
-    try {
-      await api.deleteRule(id);
-      await loadData();
-    } catch (err: any) {
-      setNotice(`Could not delete policy: ${err?.message || String(err)}`);
-    }
-  };
-
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
       {loadError && <p role="alert" className="mobile-message mobile-error">{loadError}</p>}
       {notice && (
-        <div style={{
+        <div role="status" style={{
           padding: '9px 12px',
           borderRadius: '7px',
           background: 'rgba(56, 189, 248, 0.12)',
@@ -164,6 +158,7 @@ export const RoutingRules: React.FC<LiveViewProps & { goToProcesses: () => void 
           : 'Rules are saved. Start the NetPilot system tunnel or SOCKS5 proxy to apply them to new connections.'}</p>
         <ul>
           <li>Higher-priority rules win. Application name, path and destination are independent matches.</li>
+          <li>Domain patterns need a hostname, such as one supplied by a SOCKS5 client. For tunnel connections that expose only an IP address, use an app, IP address or CIDR range.</li>
           <li>A pinned adapter takes precedence over Speed or Backup for new matching flows.</li>
           <li>Adapter inclusion, address family and link health can make a pin unusable. Add an explicit fallback to keep new flows working.</li>
           <li>A rule shares its speed cap across matched connections. Adapter caps also apply. Once usage reaches a rule’s quota, new matching connections are blocked.</li>
@@ -200,12 +195,12 @@ export const RoutingRules: React.FC<LiveViewProps & { goToProcesses: () => void 
                   <td className="font-mono" style={{ fontWeight: 700, color: 'var(--text-info-soft)' }}>
                     {r.priority}
                   </td>
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{r.appName || (r.appPath ? 'Executable match' : 'Destination match')}</div>
+                  <td className="rule-match">
+                    <div style={{ fontWeight: 600 }}>{ruleTitle(r)}</div>
                     <ExecutablePath path={r.appPath} />
-                    {r.domainPattern && (
+                    {r.domainPattern && (r.appName || r.appPath) && (
                       <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                        Dest: {r.domainPattern}
+                        or {r.domainPattern}
                       </div>
                     )}
                   </td>
@@ -238,7 +233,8 @@ export const RoutingRules: React.FC<LiveViewProps & { goToProcesses: () => void 
                       {r.dataQuotaMb > 0 ? (
                         <span className="font-mono" style={{ fontSize: '11px', color: 'var(--accent-warning)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                           <ShieldAlert size={11} />
-                          Quota: {r.dataQuotaMb >= 1024 ? `${(r.dataQuotaMb / 1024).toFixed(1)} GB` : `${r.dataQuotaMb} MB`}
+                          {r.dataUsedMb >= r.dataQuotaMb ? 'Quota reached' : `${r.dataUsedMb.toLocaleString(undefined, { maximumFractionDigits: 2 })} / ${r.dataQuotaMb} MiB`}
+                          {r.dataUsedMb > 0 && <RuleAction rule={r} refresh={loadData} reset />}
                         </span>
                       ) : (
                         <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>No data cap</span>
@@ -274,14 +270,7 @@ export const RoutingRules: React.FC<LiveViewProps & { goToProcesses: () => void 
                       >
                         <Pencil size={13} />
                       </button>
-                      <button
-                        onClick={() => handleDelete(r.id)}
-                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-danger)', padding: '3px' }}
-                        title="Delete policy"
-                        aria-label="Delete policy"
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      <RuleAction rule={r} refresh={loadData} />
                     </div>
                   </td>
                 </tr>
@@ -300,7 +289,7 @@ export const RoutingRules: React.FC<LiveViewProps & { goToProcesses: () => void 
 
         </div>
         <p style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '10px' }}>
-          Load an example, select an adapter and save it as a disabled policy.
+          Choose an adapter and review the match. Examples start paused. For tunnels that only see IP addresses, choose a running app instead of a domain pattern.
         </p>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           {EXAMPLE_RULES.map(ex => (
@@ -319,7 +308,7 @@ export const RoutingRules: React.FC<LiveViewProps & { goToProcesses: () => void 
             >
               <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
-                  <span style={{ fontWeight: 700, fontSize: '12px', color: 'var(--text-primary)' }}>{ex.appName}</span>
+                  <span style={{ fontWeight: 700, fontSize: '12px', color: 'var(--text-primary)' }}>{ex.title}</span>
 
                   {ex.bandwidthLimitMbps > 0 && (
                     <span style={{ fontSize: '10.5px', color: 'var(--accent-warning)' }}>{ex.bandwidthLimitMbps} Mbps cap</span>

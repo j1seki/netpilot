@@ -11,6 +11,7 @@ import { ProcessIcon } from '../components/ProcessIcon';
 import { formatProcessRate, groupProcesses, type ProcessMetrics, type ProcessSort, type ProcessSortKey } from '../processes';
 import { ExecutablePath } from '../components/ExecutablePath';
 import { RuleEditor, type RuleDraft } from '../components/RuleEditor';
+import { RuleAction, ruleTitle } from '../components/RuleAction';
 import { AppInspection } from '../components/AppInspection';
 import { AdapterGroupButton, AdapterHideButton, useAdapterVisibility } from '../components/AdapterVisibility';
 import {
@@ -19,7 +20,6 @@ import {
   ArrowUp,
   X,
   Globe,
-  Trash2,
   Edit3,
   Pencil,
   Search,
@@ -162,14 +162,16 @@ export const DashboardView = ({ active, telemetry }: LiveViewProps) => {
     }
   };
 
-  const getAppRule = (app: ProcessInfo): RuleRecord | undefined => {
-    const basename = (name: string) => name.trim().toLowerCase().split(/[\\/]/).pop()?.replace(/\.exe$/, '');
-    const name = basename(app.name);
+  const matchesApp = (rule: RuleRecord, app: ProcessInfo) => {
+    const basename = (name: string) => name.trim().toLowerCase().split(/[\/]/).pop()?.replace(/\.exe$/, '');
     const executable = app.executable.trim().toLowerCase();
-    return rules.find(rule => rule.id === app.ruleMatched) ?? rules.find(rule =>
-      (executable && executable === rule.appPath.trim().toLowerCase()) || (name && basename(rule.appName) === name)
-    );
+    const path = rule.appPath.trim().toLowerCase();
+    return app.ruleMatched === rule.id || (executable && (executable === path || (path.endsWith('.app') && executable.startsWith(path + '/contents/'))))
+      || (rule.appName && basename(rule.appName) === basename(app.name));
   };
+
+  const getAppRule = (app: ProcessInfo): RuleRecord | undefined =>
+    rules.find(rule => rule.id === app.ruleMatched) ?? rules.find(rule => matchesApp(rule, app));
 
   const formatRouteSummary = (rule?: RuleRecord): string => {
     if (!isMergeActive) {
@@ -536,19 +538,18 @@ export const DashboardView = ({ active, telemetry }: LiveViewProps) => {
               </thead>
               <tbody>
                 {rules.map(rule => {
-                  const isRunningNow = apps.some(
-                    a => a.name.toLowerCase() === rule.appName.toLowerCase()
-                  );
+                  const isRunningNow = apps.some(app => matchesApp(rule, app));
                   return (
                     <tr key={rule.id}>
                       <td>
                         <div style={{ fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <span>{rule.appName}</span>
+                          <span className="rule-match">{ruleTitle(rule)}</span>
                           {isRunningNow && (
                             <span className="beszel-dot online" style={{ width: '6px', height: '6px' }} title="Running" />
                           )}
                         </div>
                         <ExecutablePath path={rule.appPath} />
+                        {rule.domainPattern && (rule.appName || rule.appPath) && <div className="rule-editor-note rule-match">or {rule.domainPattern}</div>}
                       </td>
 
                       <td>
@@ -567,6 +568,7 @@ export const DashboardView = ({ active, telemetry }: LiveViewProps) => {
 
                       <td className="font-mono" style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
                         {rule.bandwidthLimitMbps > 0 ? `${rule.bandwidthLimitMbps} Mbps` : 'Unlimited'}
+                        {rule.dataQuotaMb > 0 && <div>{rule.dataUsedMb >= rule.dataQuotaMb ? 'Quota reached' : `${rule.dataQuotaMb} MiB quota`}</div>}
                         {rule.customDns ? ` · ${rule.customDns}` : ''}
                       </td>
 
@@ -584,19 +586,7 @@ export const DashboardView = ({ active, telemetry }: LiveViewProps) => {
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => openModalForRule(rule)}>
                           <Pencil size={12} /> Edit
                         </button>
-                        <button
-                          onClick={() => updateRule(() => api.deleteRule(rule.id))}
-                          style={{
-                            background: 'transparent',
-                            border: 'none',
-                            color: 'var(--text-danger)',
-                            cursor: 'pointer',
-                            padding: '4px',
-                          }}
-                          title="Delete policy" aria-label="Delete policy"
-                        >
-                          <Trash2 size={13} />
-                        </button>
+                        <RuleAction rule={rule} refresh={loadData} />
                       </td>
                     </tr>
                   );

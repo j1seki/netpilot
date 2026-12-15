@@ -95,7 +95,7 @@ function RuleVerification({ snapshot, verify }: { snapshot: ProcessInspection; v
           {rule.fallbackInterface && ` → ${rule.fallbackInterface === 'net-merge' ? 'Engine default' : rule.fallbackInterface}`}
           {rule.customDns && ` · DNS ${rule.customDns}`}
           {rule.bandwidthLimitMbps > 0 && ` · ${rule.bandwidthLimitMbps} Mbps cap`}
-          {rule.dataQuotaMb > 0 && (rule.dataUsedMb >= rule.dataQuotaMb ? ' · Quota reached' : ` · ${rule.dataQuotaMb} MB quota`)}
+          {rule.dataQuotaMb > 0 && (rule.dataUsedMb >= rule.dataQuotaMb ? ' · Quota reached' : ` · ${rule.dataQuotaMb} MiB quota`)}
         </p>
       </li>)}
     </ul> : <p className="inspection-empty">No saved rules match this preview.</p>}

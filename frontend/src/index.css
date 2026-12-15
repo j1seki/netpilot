@@ -815,3 +815,16 @@ button:disabled {
 .merge-page button[aria-pressed='true'] { opacity: .85; }
 .merge-page .grid-2 select { min-width: 0; }
 .merge-page .grid-2 select + button { margin-top: 5px; }
+
+.rule-action { color: var(--text-info-soft); background: transparent; display: inline-flex; padding: 5px; border-radius: 5px; border: 0; cursor: pointer; vertical-align: middle; }
+.rule-action.remove { color: var(--text-danger); }
+.rule-action:hover { background: var(--bg-tertiary); }
+.rule-confirm { max-width: 390px; text-align: left; white-space: normal; font-family: var(--font-sans); font-size: 12px; overflow-wrap: anywhere; }
+.rule-confirm h3 { font-size: 14px; line-height: 1.4; }
+.rule-confirm p { color: var(--text-secondary); line-height: 1.5; }
+.rule-editor { grid-template-columns: minmax(0, 1fr); }
+.rule-editor .executable-path { max-width: 100%; }
+.rule-editor .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rule-editor select { text-overflow: ellipsis; }
+.rule-editor-dialog .rule-editor { margin: 0; }
+.rule-match { min-width: 13ch; max-width: 32ch; overflow-wrap: anywhere; white-space: normal; }

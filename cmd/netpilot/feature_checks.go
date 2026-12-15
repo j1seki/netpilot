@@ -122,11 +122,15 @@ func checkRuleEditor() (testrunner.TestStatus, string) {
 		svc.Resolve("", rule.AppPath, "192.0.2.1").RuleID != rule.ID {
 		return testrunner.StatusFail, "Enabled policy did not reach the routing engine"
 	}
+	if res := call(http.MethodPost, "/api/rules/reset-usage", map[string]string{"id": rule.ID}); res.Code != http.StatusOK ||
+		policy.Evaluate("", rule.AppPath, "", "").DataUsedMB != 0 {
+		return testrunner.StatusFail, "The routing policy counter did not reset"
+	}
 	if res := call(http.MethodDelete, "/api/rules?id=rw", nil); res.Code != http.StatusOK ||
 		svc.Resolve("", rule.AppPath, "192.0.2.1").RuleID != "" {
 		return testrunner.StatusFail, "Deleted policy remained active"
 	}
-	return testrunner.StatusPass, "Created, edited, enabled and deleted the same rule over the app API, with priority, paused state and quota usage verified"
+	return testrunner.StatusPass, "Created, edited, enabled and deleted the same rule over the app API, with priority, paused state, quota tracking and a single-rule reset verified"
 }
 
 func checkModeAndProfiles() (testrunner.TestStatus, string) {

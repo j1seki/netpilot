@@ -784,6 +784,14 @@ export const api = {
     });
   },
 
+  async resetRuleUsage(id: string): Promise<void> {
+    await fetchApi('rules/reset-usage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+  },
+
   async deleteRule(id: string): Promise<void> {
     await fetchApi<void>(`rules?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',

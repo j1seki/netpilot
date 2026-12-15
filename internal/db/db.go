@@ -266,6 +266,24 @@ func (d *Database) AddRuleUsage(id string, mb float64) error {
 	return err
 }
 
+// ResetRuleUsage clears only the named policy's counter.
+func (d *Database) ResetRuleUsage(id string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	res, err := d.db.Exec("UPDATE rules SET data_used_mb = 0 WHERE id = ?", id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("routing policy no longer exists")
+	}
+	return nil
+}
+
 // ListRules retrieves all rules sorted by priority descending.
 func (d *Database) ListRules() ([]RuleRecord, error) {
 	d.mu.Lock()
@@ -274,7 +292,7 @@ func (d *Database) ListRules() ([]RuleRecord, error) {
 	rows, err := d.db.Query(`
 		SELECT id, app_name, app_path, domain_pattern, preferred_interface, fallback_interface, priority, bandwidth_limit_mbps, data_quota_mb, data_used_mb, custom_dns, enabled, created_at, updated_at
 		FROM rules
-		ORDER BY priority DESC, created_at ASC
+		ORDER BY priority DESC, created_at ASC, id ASC
 	`)
 	if err != nil {
 		return nil, err

@@ -147,6 +147,23 @@ func (e *Engine) RecordRuleUsage(ruleID string, bytesIn, bytesOut int64) {
 	}
 }
 
+// ResetUsage serializes a user-requested reset with completed flows so the
+// next routing decision sees the same usage as the persistent counter.
+func (e *Engine) ResetUsage(id string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := range e.rules {
+		if e.rules[i].ID == id {
+			if err := e.database.ResetRuleUsage(id); err != nil {
+				return err
+			}
+			e.rules[i].DataUsedMB = 0
+			return nil
+		}
+	}
+	return errors.New("routing policy no longer exists")
+}
+
 func (e *Engine) addUsage(rule *db.RuleRecord, mb float64) {
 	if err := e.database.AddRuleUsage(rule.ID, mb); err == nil {
 		rule.DataUsedMB += mb

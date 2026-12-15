@@ -4,15 +4,12 @@ import { api, type RuleRecord } from '../api/wails';
 import { Sparkline } from '../components/Charts';
 import { NetMergeControl } from '../components/NetMergeControl';
 import { RuleEditor, type RuleDraft } from '../components/RuleEditor';
+import { ruleTitle } from '../components/RuleAction';
 import { physicalLinks, type Telemetry } from '../api/telemetry';
 import { SimpleTrafficChart } from '../components/SimpleTrafficChart';
 import { formatProcessRate } from '../processes';
 import type { MainTab } from '../App';
 import './SimpleView.css';
-
-function ruleTitle(rule: RuleRecord) {
-  return rule.appName || rule.appPath.split(/[\\/]/).filter(Boolean).pop() || rule.domainPattern || 'Routing policy';
-}
 
 export function SimpleView({ telemetry, openAdvanced }: {
   telemetry: Telemetry;
@@ -192,7 +189,7 @@ export function SimpleView({ telemetry, openAdvanced }: {
           </div> : !rulesError && <p className="adapter-visibility-note">Loading rules…</p>}
         </section>
       </div>
-      {draft && <RuleEditor simple draft={draft} interfaces={links} eligibleVirtual={[...present.keys()]}
+      {draft && <RuleEditor simple draft={draft} interfaces={links}
         close={() => setDraft(null)} saved={() => { setDraft(null); void refreshRules(); }} />}
     </main>
   );

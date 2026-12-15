@@ -2102,7 +2102,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"clipboard/copy", "notifications/test", "notifications/system-settings", "netmerge/toggle", "netmerge/autostart", "netmerge/limit",
 		"netmerge/cleanup", "netmerge/socks", "netmerge/routing-mode", "system/console",
 		"ttl/apply", "ttl/restore", "tools/ping", "tools/dns", "tools/port", "tools/wol",
-		"usage/reset", "config/import", "adapter-caps/quota":
+		"usage/reset", "config/import", "adapter-caps/quota", "rules/reset-usage":
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -2400,6 +2400,19 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, max-age=3600")
 		_, _ = w.Write(icon)
 
+	case path == "rules/reset-usage":
+		var body struct {
+			ID string `json:"id"`
+		}
+		if !decodeAPIObject(w, r, &body, "id") {
+			return
+		}
+		if err := s.ruleEngine.ResetUsage(body.ID); err != nil {
+			invalidRequest(w, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "reset"})
+
 	case path == "rules":
 		if r.Method == http.MethodPost {
 			var rule db.RuleRecord
@@ -2423,7 +2436,9 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			rules, err := s.ListRules()
 			if err != nil {
-				rules = []db.RuleRecord{}
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
 			}
 			_ = json.NewEncoder(w).Encode(rules)
 		}

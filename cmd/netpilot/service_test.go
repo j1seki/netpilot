@@ -266,3 +266,44 @@ func TestPortableLimitsAndInvalidImportIsAllOrNothing(t *testing.T) {
 		t.Fatalf("incorrect restore: %+v, %v", exported, err)
 	}
 }
+
+func TestRuleResetOnlyRestoresTheSelectedRoute(t *testing.T) {
+	svc, database := newTestService(t)
+	for _, id := range []string{"player", "browser"} {
+		if err := database.SaveRule(db.RuleRecord{ID: id, AppName: id, Enabled: true, PreferredInterface: "eth0", DataQuotaMB: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.ruleEngine.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"player", "browser"} {
+		svc.ruleEngine.RecordRuleUsage(id, 1<<20, 0)
+		if !svc.ruleEngine.Evaluate(id, "", "", "").QuotaExceeded {
+			t.Fatal("expected quota block", id)
+		}
+	}
+	request := func(method, body string, want int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		svc.ServeHTTP(rec, httptest.NewRequest(method, "/api/rules/reset-usage", strings.NewReader(body)))
+		if rec.Code != want {
+			t.Fatalf("got %d, expected %d: %s", rec.Code, want, rec.Body.String())
+		}
+	}
+	request(http.MethodGet, "", 405)
+	request(http.MethodPost, `{}`, 400)
+	request(http.MethodPost, `{"id":"missing"}`, 400)
+	request(http.MethodPost, `{"id":"player"}`, 200)
+	for i := 0; i < 2; i++ {
+		if d := svc.ruleEngine.Evaluate("player", "", "", ""); d.Blocked || d.DataUsedMB != 0 || d.SelectedInterface != "eth0" {
+			t.Fatalf("route did not reopen: %+v", d)
+		}
+		if d := svc.ruleEngine.Evaluate("browser", "", "", ""); !d.QuotaExceeded || d.DataUsedMB != 1 {
+			t.Fatalf("other rule changed: %+v", d)
+		}
+		if err := svc.ruleEngine.Reload(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
