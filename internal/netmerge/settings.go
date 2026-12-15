@@ -23,6 +23,8 @@ type liveSettings struct {
 	IPv6Mode, Scheduling                          string
 	AutoWeight                                    bool
 	ProbeTargetsV4, ProbeTargetsV6                []string
+	InternetCheck                                 string
+	CheckDNS                                      []string
 }
 
 func (cfg Config) live() liveSettings {
@@ -30,6 +32,7 @@ func (cfg Config) live() liveSettings {
 		RoutingMode: cfg.RoutingMode, PrimaryAdapter: cfg.PrimaryAdapter, SecondaryAdapter: cfg.SecondaryAdapter,
 		IPv6Mode: cfg.IPv6Mode, Scheduling: cfg.Scheduling, AutoWeight: cfg.AutoWeight && len(cfg.Weights) == 0,
 		ProbeTargetsV4: cfg.ProbeTargetsV4, ProbeTargetsV6: cfg.ProbeTargetsV6,
+		InternetCheck: cfg.InternetCheck, CheckDNS: cfg.CheckDNS,
 	}
 }
 
@@ -37,6 +40,7 @@ func (cfg Config) live() liveSettings {
 func (cfg Config) Clone() Config {
 	cfg.ProbeTargetsV4 = slices.Clone(cfg.ProbeTargetsV4)
 	cfg.ProbeTargetsV6 = slices.Clone(cfg.ProbeTargetsV6)
+	cfg.CheckDNS = slices.Clone(cfg.CheckDNS)
 	cfg.Weights = maps.Clone(cfg.Weights)
 	return cfg
 }
@@ -48,6 +52,9 @@ func (l liveSettings) apply(s *engine.Scheduler, b *engine.Balancer) {
 	s.SetAuto(l.AutoWeight)
 	s.SetLatencyAware(l.Scheduling == "low-latency")
 	s.SetProbeTargets(l.ProbeTargetsV4, l.ProbeTargetsV6)
+	if check, err := engine.ParseInternetCheck(l.InternetCheck, l.CheckDNS); err == nil {
+		s.SetInternetCheck(check)
+	}
 	s.SetMode(engine.RoutingMode(l.RoutingMode), l.PrimaryAdapter, l.SecondaryAdapter)
 	if v6, ok := engine.ParseV6Mode(l.IPv6Mode); ok && b != nil {
 		b.SetV6Mode(v6)
@@ -66,6 +73,12 @@ func (l liveSettings) validate() error {
 	}
 	if l.Scheduling != "balanced" && l.Scheduling != "low-latency" {
 		return fmt.Errorf("unknown scheduling profile %q", l.Scheduling)
+	}
+	if _, err := engine.ParseInternetCheck(l.InternetCheck, l.CheckDNS); err != nil {
+		return err
+	}
+	if l.InternetCheck != engine.CheckCustomDNS && len(l.CheckDNS) != 0 {
+		return fmt.Errorf("choose Custom DNS to supply servers for the internet check")
 	}
 	for _, targets := range []struct {
 		list []string

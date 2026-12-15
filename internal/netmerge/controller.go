@@ -49,6 +49,8 @@ type Config struct {
 	Scheduling       string             `json:"scheduling"`       // "balanced" (default) or "low-latency"
 	ProbeTargetsV4   []string           `json:"probeTargetsV4,omitempty"`
 	ProbeTargetsV6   []string           `json:"probeTargetsV6,omitempty"`
+	InternetCheck    string             `json:"internetCheck,omitempty"`
+	CheckDNS         []string           `json:"checkDns,omitempty"`
 }
 
 // StatusInfo represents the runtime state of net-merge.
@@ -176,6 +178,9 @@ func newController(stateDir, configDir string) *Controller {
 }
 
 func normalizeConfig(cfg Config) Config {
+	if cfg.InternetCheck == "cloudflare-google" {
+		cfg.InternetCheck = engine.CheckDefault
+	}
 	if cfg.IPv6Mode == "" {
 		cfg.IPv6Mode = "auto"
 	}
@@ -811,6 +816,7 @@ func (c *Controller) SetSystemWide(on bool) error {
 	if bin.EngineSource == "builtin" {
 		args = append(args,
 			"-mode", c.config.RoutingMode, "-primary", c.config.PrimaryAdapter, "-secondary", c.config.SecondaryAdapter,
+			"-internet-check", c.config.InternetCheck, "-check-dns", strings.Join(c.config.CheckDNS, ","),
 			"-scheduling", c.config.Scheduling, "-probe4", strings.Join(c.config.ProbeTargetsV4, ","), "-probe6", strings.Join(c.config.ProbeTargetsV6, ","),
 		)
 	} else if c.config.RoutingMode == "backup" {
@@ -1123,10 +1129,16 @@ type MobileSettings struct {
 	Scheduling     string   `json:"scheduling"`
 	ProbeTargetsV4 []string `json:"probeTargetsV4"`
 	ProbeTargetsV6 []string `json:"probeTargetsV6"`
+	InternetCheck  string   `json:"internetCheck,omitempty"`
+	CheckDNS       []string `json:"checkDns,omitempty"`
 }
 
 func (cfg Config) MobileSettings() MobileSettings {
-	return MobileSettings{cfg.MTU, cfg.IPv6Mode, cfg.Scheduling, cfg.ProbeTargetsV4, cfg.ProbeTargetsV6}
+	return MobileSettings{
+		MTU: cfg.MTU, IPv6Mode: cfg.IPv6Mode, Scheduling: cfg.Scheduling,
+		ProbeTargetsV4: cfg.ProbeTargetsV4, ProbeTargetsV6: cfg.ProbeTargetsV6,
+		InternetCheck: cfg.InternetCheck, CheckDNS: cfg.CheckDNS,
+	}
 }
 
 func DefaultMobileSettings() MobileSettings {
@@ -1140,6 +1152,7 @@ func (c *Controller) SaveMobileSettings(settings MobileSettings) (MobileSettings
 
 func (m MobileSettings) Equal(other MobileSettings) bool {
 	return m.MTU == other.MTU && m.IPv6Mode == other.IPv6Mode && m.Scheduling == other.Scheduling &&
+		m.InternetCheck == other.InternetCheck && slices.Equal(m.CheckDNS, other.CheckDNS) &&
 		slices.Equal(m.ProbeTargetsV4, other.ProbeTargetsV4) && slices.Equal(m.ProbeTargetsV6, other.ProbeTargetsV6)
 }
 
@@ -1155,6 +1168,7 @@ func (c *Controller) SaveMobileSettingsIfCurrent(settings MobileSettings, expect
 	}
 	cfg.MTU, cfg.IPv6Mode, cfg.Scheduling = settings.MTU, settings.IPv6Mode, settings.Scheduling
 	cfg.ProbeTargetsV4, cfg.ProbeTargetsV6 = settings.ProbeTargetsV4, settings.ProbeTargetsV6
+	cfg.InternetCheck, cfg.CheckDNS = settings.InternetCheck, settings.CheckDNS
 	return previous, c.saveRoutingLocked(cfg)
 }
 
@@ -1209,6 +1223,7 @@ func (c *Controller) ApplyProfile(profile Config) (Config, error) {
 	cfg.RoutingMode, cfg.PrimaryAdapter, cfg.SecondaryAdapter = profile.RoutingMode, profile.PrimaryAdapter, profile.SecondaryAdapter
 	cfg.MTU, cfg.IPv6Mode, cfg.Scheduling = profile.MTU, profile.IPv6Mode, profile.Scheduling
 	cfg.ProbeTargetsV4, cfg.ProbeTargetsV6 = profile.ProbeTargetsV4, profile.ProbeTargetsV6
+	cfg.InternetCheck, cfg.CheckDNS = profile.InternetCheck, profile.CheckDNS
 	cfg.AutoWeight = profile.AutoWeight
 	if err := ValidateConfig(cfg); err != nil {
 		return Config{}, err

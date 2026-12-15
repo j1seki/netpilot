@@ -107,23 +107,25 @@ func (w nmWeightFlags) Set(v string) error {
 }
 
 type nmCommon struct {
-	include    string
-	weights    nmWeightFlags
-	rescan     time.Duration
-	stats      time.Duration
-	auto       bool
-	logFile    string
-	stateDir   string
-	ipv6       string
-	mtu        int
-	pprof      string
-	mode       string
-	primary    string
-	secondary  string
-	scheduling string
-	probe4     string
-	probe6     string
-	since      time.Time
+	include       string
+	weights       nmWeightFlags
+	rescan        time.Duration
+	stats         time.Duration
+	auto          bool
+	logFile       string
+	stateDir      string
+	ipv6          string
+	mtu           int
+	pprof         string
+	mode          string
+	primary       string
+	secondary     string
+	scheduling    string
+	probe4        string
+	probe6        string
+	internetCheck string
+	checkDNS      string
+	since         time.Time
 }
 
 func (c *nmCommon) register(fs *flag.FlagSet) {
@@ -142,6 +144,8 @@ func (c *nmCommon) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.primary, "primary", "", "primary adapter name when -mode=backup")
 	fs.StringVar(&c.secondary, "secondary", "", "secondary/backup adapter name when -mode=backup")
 	fs.StringVar(&c.scheduling, "scheduling", "balanced", "flow scheduling: balanced or low-latency")
+	fs.StringVar(&c.internetCheck, "internet-check", "", "internet check: cloudflare-google, microsoft-apple, alidns, network or custom")
+	fs.StringVar(&c.checkDNS, "check-dns", "", "comma-separated DNS servers for a custom internet check")
 	fs.StringVar(&c.probe4, "probe4", "", "comma-separated IPv4 probe endpoints")
 	fs.StringVar(&c.probe6, "probe6", "", "comma-separated IPv6 probe endpoints")
 }
@@ -208,6 +212,7 @@ func (c *nmCommon) boot(trayMode func() string) (*engine.Scheduler, *engine.Bala
 		return nil, nil, fmt.Errorf("-mode must be speed or backup")
 	}
 	cfg := netmerge.Config{RoutingMode: c.mode, PrimaryAdapter: c.primary, SecondaryAdapter: c.secondary,
+		InternetCheck: c.internetCheck, CheckDNS: probes(c.checkDNS),
 		Scheduling: c.scheduling, IPv6Mode: c.ipv6, ProbeTargetsV4: probes(c.probe4), ProbeTargetsV6: probes(c.probe6)}
 	if err := netmerge.ValidateConfig(cfg); err != nil {
 		return nil, nil, err
@@ -228,6 +233,11 @@ func (c *nmCommon) boot(trayMode func() string) (*engine.Scheduler, *engine.Bala
 	sched.SetAuto(c.auto && len(c.weights) == 0)
 	sched.SetLatencyAware(c.scheduling == "low-latency")
 	sched.SetProbeTargets(cfg.ProbeTargetsV4, cfg.ProbeTargetsV6)
+	check, err := engine.ParseInternetCheck(cfg.InternetCheck, cfg.CheckDNS)
+	if err != nil {
+		return nil, nil, err
+	}
+	sched.SetInternetCheck(check)
 	if strings.EqualFold(c.mode, "backup") {
 		sched.SetMode(engine.ModeBackup, c.primary, c.secondary)
 	} else {

@@ -268,6 +268,8 @@ export interface NotificationStatus {
   latest?: { title: string; body: string; at: string };
 }
 
+export type InternetCheck = '' | 'microsoft-apple' | 'alidns' | 'network' | 'custom';
+
 export interface NetMergeConfig {
   autoPause: boolean;
   autoWeight: boolean;
@@ -288,6 +290,8 @@ export interface NetMergeConfig {
   scheduling?: 'balanced' | 'low-latency';
   probeTargetsV4?: string[];
   probeTargetsV6?: string[];
+  internetCheck?: InternetCheck;
+  checkDns?: string[];
 }
 
 export interface NetMergeStatus {
@@ -600,6 +604,8 @@ export interface MobileTunnelSettings {
   scheduling: 'balanced' | 'low-latency';
   probeTargetsV4?: string[];
   probeTargetsV6?: string[];
+  internetCheck?: InternetCheck;
+  checkDns?: string[];
 }
 
 export interface MobileSettingsRequest extends MobileTunnelSettings {

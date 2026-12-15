@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   api, type ConnectionProfile, type HotspotStatus,
-  type MobileTunnelSettings,
+  type MobileTunnelSettings, type InternetCheck,
 } from '../api/wails';
 import type { LiveViewProps } from '../api/telemetry';
 import { SpeedTest } from '../components/SpeedTest';
@@ -11,7 +11,17 @@ import { RefreshCw, RotateCcw, Save, Smartphone, Trash2 } from 'lucide-react';
 const ipv6Label = (value: string) => value === 'off' ? 'IPv4 only' : value === 'on' ? 'IPv6 enabled' : 'Automatic';
 const schedulingLabel = (value: string) => value === 'low-latency' ? 'Prefer lower latency' : 'Balanced';
 
+const checks: Record<InternetCheck, string> = {
+  '': 'TCP probes · Default or custom',
+  'microsoft-apple': 'Microsoft and Apple',
+  alidns: 'AliDNS',
+  network: 'Each adapter’s DNS servers',
+  custom: 'Custom DNS servers',
+};
+
 type MobileDraft = {
+  check: InternetCheck;
+  dns: string;
   mtu: string;
   ipv6Mode: string;
   scheduling: MobileTunnelSettings['scheduling'];
@@ -24,6 +34,8 @@ type MobileDraft = {
 
 function makeDraft(value: Pick<MobileTunnelSettings, 'mtu' | 'ipv6Mode'> & Partial<MobileTunnelSettings>, adapter = '', autoApply = false, profile = ''): MobileDraft {
   return {
+    check: value.internetCheck ?? '',
+    dns: (value.checkDns ?? []).join(', '),
     mtu: String(value.mtu),
     ipv6Mode: value.ipv6Mode,
     scheduling: value.scheduling || 'balanced',
@@ -38,6 +50,8 @@ function makeDraft(value: Pick<MobileTunnelSettings, 'mtu' | 'ipv6Mode'> & Parti
 function tunnelSettings(draft: MobileDraft): MobileTunnelSettings {
   const targets = (value: string) => value.split(/[\s,]+/).filter(Boolean);
   return {
+    internetCheck: draft.check,
+    checkDns: draft.check === 'custom' ? targets(draft.dns) : [],
     mtu: Number(draft.mtu),
     ipv6Mode: draft.ipv6Mode,
     scheduling: draft.scheduling,
@@ -106,7 +120,9 @@ export function ConnectivityView({ active, telemetry, initialTTL = false }: Live
   const defaultLink = connected.find(link => link.isDefault);
   const linkLabel = (name: string) => connected.find(link => link.name === name)?.displayName || name;
   const mtu = Number(desired?.mtu);
-  const valid = Number.isInteger(mtu) && mtu >= 1280 && mtu <= 65535 && selectedConnected;
+  const customServers = desired?.check === 'custom' ? tunnelSettings(desired).checkDns : undefined;
+  const validDNS = !customServers || (customServers.length > 0 && customServers.length <= 4);
+  const valid = validDNS && Number.isInteger(mtu) && mtu >= 1280 && mtu <= 65535 && selectedConnected;
 
   const loadDraft = (values: MobileDraft, name = '') => {
     if (!saved) return;
@@ -210,8 +226,21 @@ export function ConnectivityView({ active, telemetry, initialTTL = false }: Live
                 <option value="balanced">Balanced</option><option value="low-latency">Prefer lower latency</option>
               </select>
             </SettingRow>
+            <SettingRow label="Internet check" current={checks[saved.check]}
+              description="Use another check when web pages work but an adapter shows no internet. DNS checks send a lookup on each link and leave app DNS settings unchanged.">
+              <select aria-label="Internet check" value={desired.check} onChange={event => edit('check', event.target.value as InternetCheck)}>
+                {Object.entries(checks).map(([key, name]) => <option value={key} key={key}>{name}</option>)}
+              </select>
+              {desired.check === 'custom' && <>
+                <input aria-label="DNS servers for internet check" value={desired.dns} onChange={event => edit('dns', event.target.value)}
+                  placeholder="1.1.1.1, [2606:4700:4700::1111]:53" />
+                <small className={validDNS ? 'rule-editor-note' : 'mobile-warning'}>Enter one to four DNS server IPs. Port 53 is the default.</small>
+              </>}
+              {desired.check && <small className="rule-editor-note">Saved TCP targets are used when the selected check has no server for an address family.</small>}
+              {saved.check === 'custom' && <small className="rule-editor-note">Saved servers · {saved.dns}</small>}
+            </SettingRow>
             <SettingRow label="IPv4 reachability probes" current={saved.probe4 || 'Engine defaults'}
-              description="Hosts the engine uses to decide whether each link can reach IPv4. Enter hosts or host:port values, separated by commas or spaces. Blank restores defaults.">
+              description="TCP checks accept a hostname or IPv4 address with an optional port. Separate targets with commas or spaces. Leave blank for Cloudflare and Google.">
               <input aria-label="IPv4 reachability probes" value={desired.probe4} placeholder="Engine defaults"
                 onChange={event => edit('probe4', event.target.value)} />
             </SettingRow>
@@ -248,6 +277,7 @@ export function ConnectivityView({ active, telemetry, initialTTL = false }: Live
         {feedbackArea === 'mobile' && feedback}
         {status?.modeChangePending && !status.restartForMode && <p role="status">Waiting for the tunnel to confirm the new mode…</p>}
         {!!status?.runningMtu && status.runningMtu !== config.mtu && <p className="mobile-warning">Restart the tunnel to use the saved MTU.</p>}
+        {config.engineSource && config.engineSource !== 'builtin' && !status?.restartForMode && <p className="mobile-warning">Select the NetPilot engine in Settings to use scheduling and custom internet checks.</p>}
         {status?.restartForMode && <p className="mobile-warning">A separate engine is running. Restart it from NetPilot to pick up saved tunnel settings. Probe and scheduling controls require the NetPilot engine.</p>}
         <details className="mobile-help">
           <summary>Limitations and suggestions</summary>
@@ -297,6 +327,7 @@ export function ConnectivityView({ active, telemetry, initialTTL = false }: Live
             <span>{preview.routingMode === 'backup' ? 'Backup' : 'Speed'} · {schedulingLabel(preview.scheduling || '')} · Automatic weighting {preview.autoWeight ? 'on' : 'off'}</span>
             <span>Primary · {preview.primaryAdapter ? linkLabel(preview.primaryAdapter) : 'Automatic'} · Backup · {preview.secondaryAdapter ? linkLabel(preview.secondaryAdapter) : 'Automatic'}</span>
             <span>MTU {preset?.mtu || preview.mtu} · IPv6 · {ipv6Label(preset?.ipv6Mode || preview.ipv6Mode)}</span>
+            <span>Internet check · {checks[preview.internetCheck || '']}{preview.checkDns?.length ? ` · ${preview.checkDns.join(', ')}` : ''}</span>
             <span>IPv4 probes · {preview.probeTargetsV4?.join(', ') || 'Engine defaults'} · IPv6 probes · {preview.probeTargetsV6?.join(', ') || 'Engine defaults'}</span>
             {preset && <span>Requires a connected mobile adapter for {preset.name}.</span>}
           </div>

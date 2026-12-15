@@ -141,7 +141,7 @@ def run():
                          and event["adapter"] == "link1" and event["ruleId"] == "qa"
                          for event in inspect()["activity"]), "per-process DNS activity")
     assert f"{SERVER}:5353" in inspect()["dnsEndpoints"]
-    wait_for(lambda: api("rules")[0]["dataUsedMb"] > 0, "usage attribution")
+    wait_for(lambda: next(r["dataUsedMb"] for r in api("rules") if r["id"] == "qa") > 0, "usage attribution")
     print("PASS  Real process pin, Inspect, DNS redirect and usage")
 
     api("netmerge/socks", dict(action="start", address="127.0.0.1:0"))
@@ -186,7 +186,7 @@ def run():
 
     # A policy edit cannot erase usage. Once capped, new flows must stop.
     api("rules", {**rule, "dataQuotaMb": 0.000001})
-    assert api("rules")[0]["dataUsedMb"] > 0.000001
+    assert next(r["dataUsedMb"] for r in api("rules") if r["id"] == "qa") > 0.000001
     try:
         source()
     except OSError:
@@ -198,6 +198,18 @@ def run():
     print("PASS  Quota enforcement, removal and immediate return to primary")
 
     api("netmerge/socks", dict(action="stop"))
+
+    # Simulate a network blocking the configured TCP check. A user-selected
+    # DNS server on that same link should restore health without a restart.
+    unreachable = {**mobile, "probeTargetsV4": [f"{SERVER}:1"]}
+    api("mobile/settings", unreachable)
+    wait_for(lambda: status()["activeAdapter"] == "No healthy adapter", "failed TCP probes")
+    api("mobile/settings", {**unreachable, "internetCheck": "custom", "checkDns": [f"{SERVER}:5353"]})
+    wait_for(lambda: len([s for s in status()["nics"] if s["State"] == "up"]) == 2, "DNS probes")
+    assert source() == FIRST and "dns " + SECOND in LOG.read_text()
+    assert status()["activeUplink"] == "link1"
+    print("PASS  Recovery with alternative DNS checks on both links")
+
     api("netmerge/toggle", {"on": False})
     assert not status()["isRunning"] and not status()["socksRunning"]
 

@@ -56,6 +56,13 @@ func TestSettingsSyncAndModeConfirmation(t *testing.T) {
 	if err := c.SetSchedulerSettings("low-latency", []string{"192.0.2.5"}, nil); err != nil {
 		t.Fatal(err)
 	}
+	mobile := c.GetConfig().MobileSettings()
+	mobile.InternetCheck = engine.CheckCustomDNS
+	mobile.CheckDNS = []string{"192.0.2.1:5353"}
+	if _, err := c.SaveMobileSettings(mobile); err != nil {
+		t.Fatal(err)
+	}
+	mobile.CheckDNS[0] = "changed"
 	if err := c.SetIPv6Mode("off"); err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +71,9 @@ func TestSettingsSyncAndModeConfirmation(t *testing.T) {
 	}
 	if err := client.SyncSettings(b); err != nil {
 		t.Fatal(err)
+	}
+	if check := b.S.InternetCheck(); check.Mode != engine.CheckCustomDNS || len(check.DNS) != 1 || check.DNS[0].String() != "192.0.2.1:5353" {
+		t.Fatalf("helper check: %+v", check)
 	}
 	active := b.S.Acquire(nil)
 	defer b.S.Release(active)
@@ -143,6 +153,7 @@ func TestProbeAndConfigValidation(t *testing.T) {
 		{ProbeTargetsV4: []string{"server:0"}}, {ProbeTargetsV4: []string{"foo..bar"}},
 		{ProbeTargetsV4: strings.Fields(strings.Repeat("192.0.2.1 ", 4000))},
 		{RoutingMode: "backup", PrimaryAdapter: "cell", SecondaryAdapter: "cell"},
+		{InternetCheck: "unknown"}, {InternetCheck: engine.CheckCustomDNS}, {InternetCheck: engine.CheckCustomDNS, CheckDNS: []string{"invalid"}}, {CheckDNS: []string{"192.0.2.1"}},
 		{RoutingMode: "invalid"}, {IPv6Mode: "invalid"}, {Scheduling: "invalid"}, {MTU: 900},
 		{Weights: map[string]float64{"cell": 0}}, {SocksAddress: "0.0.0.0:1080"}, {SocksAddress: "localhost:99999"},
 	} {
