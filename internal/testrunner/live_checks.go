@@ -130,7 +130,7 @@ func checkProcessSockets() (TestStatus, string) {
 	return StatusFail, "The inspector did not find the test connection in the current process socket table"
 }
 
-func checkTetherLink(adapterName string) (TestStatus, string) {
+func checkTetherLink(adapterName string, targets []string) (TestStatus, string) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return StatusBlocked, "Could not enumerate adapters: " + err.Error()
@@ -180,8 +180,13 @@ func checkTetherLink(adapterName string) (TestStatus, string) {
 		Control:   nics.ForceEgress(iface.Index, false),
 	}
 	start := time.Now()
-	for _, target := range []string{"1.1.1.1:443", "8.8.8.8:443"} {
-		conn, err := dialer.Dial("tcp4", target)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	for _, target := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		conn, err := dialer.DialContext(ctx, "tcp4", target)
 		if err == nil {
 			_ = conn.Close()
 			kind := "Selected adapter"
@@ -191,5 +196,5 @@ func checkTetherLink(adapterName string) (TestStatus, string) {
 			return StatusPass, fmt.Sprintf("%s %q reached %s over TCP in %d ms.", kind, iface.Name, target, time.Since(start).Milliseconds())
 		}
 	}
-	return StatusFail, fmt.Sprintf("Adapter %q has IPv4 but could not connect to either IPv4 probe (TCP 443)", strings.TrimSpace(iface.Name))
+	return StatusFail, fmt.Sprintf("Adapter %q has IPv4 but could not connect to the IPv4 TCP probes", strings.TrimSpace(iface.Name))
 }

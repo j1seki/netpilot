@@ -99,6 +99,7 @@ type Runner struct {
 	capDetector *capability.Detector
 	database    *db.Database
 	ringLog     *logger.RingLogger
+	probe4      []string
 }
 
 // NewRunner creates a new platform test runner.
@@ -108,6 +109,30 @@ func NewRunner(capDetector *capability.Detector, database *db.Database, ringLog 
 		database:    database,
 		ringLog:     ringLog,
 	}
+}
+
+// WithIPv4Probes snapshots the TCP destinations used to verify live sockets.
+// Diagnostic runs never change the desktop scheduler or its health results.
+func (r Runner) WithIPv4Probes(targets []string) *Runner {
+	r.probe4 = make([]string, 0, len(targets))
+	for _, address := range targets {
+		address = strings.TrimSpace(address)
+		if address == "" {
+			continue
+		}
+		if _, _, err := net.SplitHostPort(address); err != nil {
+			address = net.JoinHostPort(address, "443")
+		}
+		r.probe4 = append(r.probe4, address)
+	}
+	return &r
+}
+
+func (r *Runner) ipv4Probes() []string {
+	if len(r.probe4) == 0 {
+		return []string{"1.1.1.1:443", "8.8.8.8:443"}
+	}
+	return r.probe4
 }
 
 type inProcTest struct {
@@ -207,7 +232,7 @@ func (r *Runner) runSuite(suite PlatformSuite, tetherAdapter string, skipDisrupt
 	case SuiteTether:
 		cases = runCaseList([]inProcTest{{
 			name: "Hotspot adapter IPv4 connectivity", classification: "System",
-			fn: func() (TestStatus, string) { return checkTetherLink(tetherAdapter) },
+			fn: func() (TestStatus, string) { return checkTetherLink(tetherAdapter, r.ipv4Probes()) },
 		}})
 	case SuiteLive:
 		cases = runCaseListFiltered(append([]inProcTest{
@@ -221,7 +246,7 @@ func (r *Runner) runSuite(suite PlatformSuite, tetherAdapter string, skipDisrupt
 			{name: "Read host TTL", classification: "System", fn: checkLiveTTLInspection},
 			{name: "DNS lookup", classification: "Integration", fn: checkDNS},
 			{name: "Update release feed", classification: "System", fn: checkUpdateFeed},
-		}, liveRoutingChecks(tetherAdapter)...), skipDisruptive)
+		}, liveRoutingChecks(tetherAdapter, r.ipv4Probes())...), skipDisruptive)
 	default:
 		r.recordBlockedSuite(&report, "Unknown or unsupported suite selection")
 		r.saveReport(report)

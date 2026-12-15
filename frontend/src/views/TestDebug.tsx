@@ -240,7 +240,7 @@ export const TestDebug: React.FC<LiveViewProps> = ({ active, telemetry }) => {
               </div>
               <details className="diagnostic-link-options">
                 <summary>Mobile link test (optional){tetherAdapter && ` · ${tetherAdapter}`}</summary>
-                <p id="diagnostics-link-help">Leave on Auto for a general run. Choose your PC’s Wi-Fi or USB adapter to test a specific hotspot connection. If live failover runs, that adapter is used as the backup link.</p>
+                <p id="diagnostics-link-help">Leave on Auto for a general run. Choose your PC’s Wi-Fi or USB adapter to test a specific hotspot connection. If live failover runs, that adapter is used as the backup link. These live connection tests use the IPv4 TCP targets saved in Mobile, even if link health uses DNS.</p>
                 <div className="diagnostic-field">
                   <label htmlFor="diagnostics-tether">Hotspot adapter</label>
                   <div className="diagnostic-field-row">

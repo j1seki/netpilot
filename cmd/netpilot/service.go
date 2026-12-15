@@ -902,18 +902,25 @@ func (s *NetPilotService) RunAllScenarios() []scenarios.ScenarioResult {
 	return s.scenarios.RunAll()
 }
 
+func (s *NetPilotService) diagnosticRunner() *testrunner.Runner {
+	if s.netmergeCtrl == nil {
+		return s.testRunner
+	}
+	return s.testRunner.WithIPv4Probes(s.netmergeCtrl.GetConfig().ProbeTargetsV4)
+}
+
 // RunAllUnified executes all platform suites and scenarios in a single one-click run.
 func (s *NetPilotService) RunAllUnified(skipDisruptive bool, tetherAdapter string) testrunner.UnifiedTestReport {
 	s.testRunMu.Lock()
 	defer s.testRunMu.Unlock()
-	report := s.testRunner.RunAllUnified(skipDisruptive, s.scenarios, tetherAdapter)
+	report := s.diagnosticRunner().RunAllUnified(skipDisruptive, s.scenarios, tetherAdapter)
 	s.testRunner.RunChecks(&report, "application", s.applicationChecks())
 	return report
 }
 
 // RunPlatformSuite executes a platform test suite.
 func (s *NetPilotService) RunPlatformSuite(suite string) testrunner.SuiteReport {
-	return s.testRunner.RunSuite(testrunner.PlatformSuite(suite))
+	return s.diagnosticRunner().RunSuite(testrunner.PlatformSuite(suite))
 }
 
 // ListTestHistory returns historical test run summaries.

@@ -43,3 +43,16 @@ func TestDisruptionFilter(t *testing.T) {
 		t.Fatalf("safe run: %+v", result)
 	}
 }
+
+func TestConfiguredTCPProbesAreScopedToOneRun(t *testing.T) {
+	base := new(Runner)
+	targets := []string{"example.test", "192.0.2.9:8443"}
+	configured := base.WithIPv4Probes(targets)
+	targets[0] = "replaced"
+	if got := configured.ipv4Probes(); len(got) != 2 || got[0] != "example.test:443" || got[1] != "192.0.2.9:8443" {
+		t.Fatalf("unexpected targets: %v", got)
+	}
+	if base.ipv4Probes()[0] != "1.1.1.1:443" || configured.WithIPv4Probes(nil).ipv4Probes()[0] != "1.1.1.1:443" {
+		t.Fatal("custom probes overwrote defaults")
+	}
+}

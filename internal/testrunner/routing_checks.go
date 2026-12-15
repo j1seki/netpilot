@@ -19,8 +19,8 @@ type routingTarget struct {
 	links []nics.Nic
 }
 
-func liveRoutingChecks(tetherAdapter string) []inProcTest {
-	target := sync.OnceValues(func() (routingTarget, error) { return findLiveRoutingTarget(tetherAdapter) })
+func liveRoutingChecks(tetherAdapter string, targets []string) []inProcTest {
+	target := sync.OnceValues(func() (routingTarget, error) { return findLiveRoutingTarget(tetherAdapter, targets) })
 	return []inProcTest{
 		{
 			name: "Speed mode over live adapters", classification: "System",
@@ -47,7 +47,7 @@ func liveRoutingChecks(tetherAdapter string) []inProcTest {
 	}
 }
 
-func findLiveRoutingTarget(tetherAdapter string) (routingTarget, error) {
+func findLiveRoutingTarget(tetherAdapter string, targets []string) (routingTarget, error) {
 	found, _, err := nics.DiscoverNicsWithFallback(nil, nil)
 	if err != nil {
 		return routingTarget{}, fmt.Errorf("discover eligible adapters: %w", err)
@@ -65,21 +65,32 @@ func findLiveRoutingTarget(tetherAdapter string) (routingTarget, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	for _, host := range []string{"1.1.1.1", "8.8.8.8"} {
+	for _, target := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		host, portText, err := net.SplitHostPort(target)
+		if err != nil {
+			continue
+		}
+		port, err := strconv.Atoi(portText)
+		if err != nil || port < 1 || port > 65535 {
+			continue
+		}
 		// Probe in parallel and keep order from discovery for a stable primary.
 		ready := make([]bool, len(eligible))
 		var group sync.WaitGroup
 		for i, adapter := range eligible {
 			group.Go(func() {
 				dialer := net.Dialer{Timeout: 1800 * time.Millisecond, LocalAddr: &net.TCPAddr{IP: adapter.IP}, Control: nics.ForceEgress(adapter.Index, false)}
-				if conn, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(host, "443")); err == nil {
+				if conn, err := dialer.DialContext(ctx, "tcp4", target); err == nil {
 					_ = conn.Close()
 					ready[i] = true
 				}
 			})
 		}
 		group.Wait()
-		plan := routingTarget{host: host, port: 443}
+		plan := routingTarget{host: host, port: port}
 		selectedReachable := tetherAdapter == ""
 		for i, reachable := range ready {
 			if reachable {
