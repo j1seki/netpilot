@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type NetMergeStatus, type NetMergeConfig } from '../api/wails';
-import type { LiveViewProps } from '../api/telemetry';
+import { uplinkHealth, type LiveViewProps } from '../api/telemetry';
 import { formatProcessRate } from '../processes';
 import { AdapterQuota } from '../components/AdapterQuota';
 import { NetMergeControl } from '../components/NetMergeControl';
@@ -16,6 +16,11 @@ import {
 
 type PendingAction = 'tunnel' | 'proxy' | 'config' | 'mode' | 'autostart' | 'limit' | 'cleanup';
 type Changes = Partial<Pick<NetMergeConfig, 'ipv6Mode' | 'mtu' | 'autoWeight'>>;
+
+function ProbeState({ family, state }: { family: 'v4' | 'v6'; state: string }) {
+  const tone = state === 'up' ? 'pass' : state === 'checking' ? 'warn' : state === 'no internet' ? 'fail' : 'blocked';
+  return <span className={`status-pill ${tone}`}>{family}: {state || '—'}</span>;
+}
 
 export const NetMergeView = ({ active, telemetry }: LiveViewProps) => {
   const { status, interfaces, refresh, dryRun } = telemetry;
@@ -283,22 +288,20 @@ export const NetMergeView = ({ active, telemetry }: LiveViewProps) => {
                 const viaMbps = (((slot.RateIn || 0) + (slot.RateOut || 0)) * 8) / 1e6;
                 const linkDownMbps = ((slot.LinkIn || 0) * 8) / 1e6;
                 const linkUpMbps = ((slot.LinkOut || 0) * 8) / 1e6;
-                const isUp = slot.Present && (slot.State === 'up' || (status.config.ipv6Mode !== 'off' && slot.State6 === 'up'));
+                const health = uplinkHealth(slot, status.config.ipv6Mode);
                 return (
                   <tr key={slot.Name}>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600 }}>
-                        <span className={`beszel-dot ${isUp ? 'online' : 'down'}`} />
+                        <span className={`beszel-dot ${health === 'Online' ? 'online' : health === 'Checking' ? 'standby' : 'down'}`} title={health} />
                         <span>{label(slot.Name)}</span>
                       </div>
                     </td>
                     <td>
-                      <span className={`status-pill ${slot.State === 'up' ? 'pass' : slot.State === 'checking' ? 'warn' : 'fail'}`}>
-                        v4: {slot.State || 'checking'}
-                      </span>{' '}
-                      <span className="status-pill blocked">
-                        v6: {slot.State6 || '-'}
-                      </span>
+                      <div className="merge-probes">
+                        <ProbeState family="v4" state={slot.State} />
+                        <ProbeState family="v6" state={status.config.ipv6Mode === 'off' ? 'off' : slot.State6} />
+                      </div>
                     </td>
                     <td className="font-mono" style={{ fontSize: '11.5px' }}>
                       {slot.Weight ? slot.Weight.toFixed(2) : '—'} / {slot.Weight6 ? slot.Weight6.toFixed(2) : '—'}
@@ -315,7 +318,7 @@ export const NetMergeView = ({ active, telemetry }: LiveViewProps) => {
                       <div style={{ color: 'var(--accent-primary)', fontWeight: 600 }}>
                         Relayed · {formatProcessRate(viaMbps)}
                       </div>
-                      <div style={{ fontSize: '10.5px', color: 'var(--text-secondary)', display: 'flex', gap: '8px' }}>
+                      <div className="merge-link-rates">
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
                           <ArrowDown size={10} color="var(--text-info)" /> {formatProcessRate(linkDownMbps)}
                         </span>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, subscribeTelemetry, type InterfaceInfo, type TelemetryPayload } from './wails';
+import { api, subscribeTelemetry, type InterfaceInfo, type NetMergeSlotStats, type TelemetryPayload } from './wails';
 
 export type TrafficPoint = { rx: number; tx: number };
 export type TrafficSample = {
@@ -14,6 +14,14 @@ const sampleLimit = 60;
 
 export function physicalLinks(links: InterfaceInfo[]) {
   return links.filter(link => !link.isVirtual || link.eligible);
+}
+
+export function uplinkHealth(slot: NetMergeSlotStats, ipv6Mode?: string) {
+  if (!slot.Present) return 'Offline';
+  const v6 = ipv6Mode !== 'off' && slot.State6;
+  if (slot.State === 'up' || v6 === 'up') return 'Online';
+  if (slot.State === 'checking' || v6 === 'checking') return 'Checking';
+  return 'No internet';
 }
 
 function sample(payload: TelemetryPayload): TrafficSample {

@@ -807,8 +807,16 @@ button:disabled {
 .merge-state strong { color: var(--text-primary); }
 .merge-state .mobile-warning { margin: 0; }
 .merge-table { overflow-x: auto; }
-.merge-table table { min-width: 810px; }
+.merge-table table { min-width: 655px; }
 .merge-table td { overflow-wrap: anywhere; }
+.merge-probes, .merge-link-rates { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.merge-link-rates { font-size: 10.5px; color: var(--text-secondary); white-space: nowrap; }
+@media (max-width: 960px) {
+  .merge-table :is(th, td) { padding-inline: 6px; }
+  .merge-table th:first-child { width: 16%; }
+  .merge-table th:nth-child(2) { width: 17%; }
+  .merge-table th:nth-child(5) { width: 19%; }
+}
 .merge-page .card-title { flex-wrap: wrap; gap: 8px; }
 .merge-page .grid-2 > .card { min-width: 0; }
 .merge-page .btn { white-space: nowrap; }

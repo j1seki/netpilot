@@ -5,7 +5,7 @@ import {
   ProcessInfo,
   RuleRecord,
 } from '../api/wails';
-import type { LiveViewProps } from '../api/telemetry';
+import { uplinkHealth, type LiveViewProps } from '../api/telemetry';
 import { Sparkline } from '../components/Charts';
 import { ProcessIcon } from '../components/ProcessIcon';
 import { formatProcessRate, groupProcesses, type ProcessMetrics, type ProcessSort, type ProcessSortKey } from '../processes';
@@ -306,8 +306,7 @@ export const DashboardView = ({ active, telemetry }: LiveViewProps) => {
 
               const nmSlot = nmStatus?.nics?.find(s => s.Present && s.Name === iface.name);
               const weight = nmSlot?.Weight || nmSlot?.Weight6;
-              const health = nmSlot && (nmSlot.State === 'up' || (nmStatus?.config.ipv6Mode !== 'off' && nmSlot.State6 === 'up') ? 'Online'
-                : nmSlot.State === 'checking' || nmSlot.State6 === 'checking' ? 'Checking' : 'No internet');
+              const health = nmSlot && uplinkHealth(nmSlot, nmStatus?.config.ipv6Mode);
               const rxCap = iface.rxLimitMbps || 100;
               const txCap = iface.txLimitMbps || 100;
               const rxBarPct = Math.min(100, Math.max(rx > 0 ? 4 : 0, (rx / rxCap) * 100));

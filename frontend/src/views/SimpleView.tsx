@@ -5,7 +5,7 @@ import { Sparkline } from '../components/Charts';
 import { NetMergeControl } from '../components/NetMergeControl';
 import { RuleEditor, type RuleDraft } from '../components/RuleEditor';
 import { ruleTitle } from '../components/RuleAction';
-import { physicalLinks, type Telemetry } from '../api/telemetry';
+import { physicalLinks, uplinkHealth, type Telemetry } from '../api/telemetry';
 import { SimpleTrafficChart } from '../components/SimpleTrafficChart';
 import { formatProcessRate } from '../processes';
 import type { MainTab } from '../App';
@@ -28,10 +28,15 @@ export function SimpleView({ telemetry, openAdvanced }: {
   const present = new Map(slots.filter(slot => slot.Present).map(slot => [slot.Name, slot]));
   const links = physicalLinks(interfaces);
   const activeCount = slots.reduce((total, slot) => total + (slot.Active || 0), 0);
-  const onlineCount = links.filter(link => link.isUp && (link.ip || present.has(link.name))).length;
+  const health = new Map(links.map(link => {
+    const slot = present.get(link.name);
+    return [link.name, !link.isUp ? 'Offline' : slot ? uplinkHealth(slot, status?.config.ipv6Mode)
+      : link.ip ? 'Local connection' : 'Waiting for address'];
+  }));
+  const onlineCount = links.filter(link => health.get(link.name) === 'Online').length;
+  const checking = links.some(link => health.get(link.name) === 'Checking');
   const latest = samples[samples.length - 1];
   const traffic = running ? latest?.routed : latest?.host;
-  const connected = links.filter(link => link.eligible).length;
 
   const refreshRules = async () => {
     try {
@@ -44,7 +49,6 @@ export function SimpleView({ telemetry, openAdvanced }: {
 
   useEffect(() => {
     void refreshRules();
-
   }, []);
 
   const toggleRouting = async () => {
@@ -96,25 +100,23 @@ export function SimpleView({ telemetry, openAdvanced }: {
           <section className="card simple-table-card simple-adapters simple-motion" aria-labelledby="simple-adapters">
             <div className="card-title simple-card-heading">
               <h2 id="simple-adapters"><GitMerge size={15} aria-hidden="true" />Network Adapters{interfacesLoaded && ` (${links.length})`}</h2>
-              {interfacesLoaded && <span className="rule-editor-note">{onlineCount} connected</span>}
+              {interfacesLoaded && <span className="rule-editor-note">{onlineCount} online</span>}
             </div>
             {links.length ? <div className="simple-table-scroll">
               <table className="data-table">
                 <thead><tr><th scope="col">Adapter</th><th scope="col">Download</th><th scope="col">Upload</th><th scope="col">Trend</th></tr></thead>
                 <tbody>{links.map(link => {
                   const slot = present.get(link.name);
-                  const reachable = link.isUp && (slot ? slot.State === 'up' || (status?.config.ipv6Mode !== 'off' && slot.State6 === 'up') : !!link.ip);
-                  const state = !link.isUp ? 'Offline'
-                    : !link.ip && !slot ? 'Waiting for address'
-                    : !reachable && (slot?.State === 'checking' || slot?.State6 === 'checking') ? 'Checking link'
-                    : !reachable ? 'No internet'
+                  const connection = health.get(link.name);
+                  const dot = connection === 'Online' ? 'online' : connection === 'No internet' || connection === 'Offline' ? 'down' : 'standby';
+                  const state = connection !== 'Online' ? connection
                     : !running && link.isDefault ? 'System Default'
-                    : running && slot && backup ? (slot.Active > 0 ? 'In use' : 'Available')
-                    : running && slot ? 'Routing enabled' : 'Connected';
+                    : running && backup ? (slot?.Name === status?.activeUplink || slot?.Active ? 'In use' : 'Available')
+                    : running ? 'Routing enabled' : 'Online';
                   return <tr key={link.name}>
                     <td>
                       <div className="simple-adapter-name">
-                        <span className={`beszel-dot ${reachable ? 'online' : 'standby'}`} aria-hidden="true" />
+                        <span className={`beszel-dot ${dot}`} aria-hidden="true" />
                         <strong title={link.name}>{link.displayName || link.name}</strong>
                       </div>
                       <span className="rule-editor-note">{state}{link.latencyWebMs > 0 && ` · ${Math.round(link.latencyWebMs)} ms`}</span>
@@ -128,9 +130,10 @@ export function SimpleView({ telemetry, openAdvanced }: {
               </table>
             </div> : !statusError && <p className="adapter-visibility-note">{interfacesLoaded ? 'No network adapters detected.' : 'Loading adapters…'}</p>}
             <div className="simple-adapter-footer">
-              <span>{!interfacesLoaded ? 'Reading connections…' : connected < 2
-                ? 'Connect a second adapter to use both links together.'
-                : `${connected} adapters available for routing`}</span>
+              <span>{!interfacesLoaded ? 'Reading connections…' : checking ? 'Checking internet access…'
+                : !onlineCount ? 'No adapter has passed the connection check.'
+                : onlineCount === 1 ? 'Connect a second adapter to use both links together.'
+                : `${onlineCount} adapters available for routing`}</span>
               <button type="button" className="simple-link" onClick={() => openAdvanced('dashboard')}>View systems <ArrowRight size={13} /></button>
             </div>
           </section>
