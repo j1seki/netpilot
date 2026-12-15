@@ -715,6 +715,7 @@ export const TestDebug: React.FC<LiveViewProps> = ({ active, telemetry }) => {
               Regenerate
             </button>
           </div>
+          <p className="view-subtitle">The bundle keeps platform details, check results and policy limits. It hides rule identifiers, app names, paths, adapter names, destinations, DNS servers and free-form log text. Review it before sharing.</p>
           <pre style={{ maxHeight: '380px', overflowY: 'auto', background: 'var(--bg-inset)', padding: '10px', borderRadius: '4px', fontSize: '11px', color: 'var(--text-info-soft)' }}>
             {diagJson || 'Generating bundle...'}
           </pre>

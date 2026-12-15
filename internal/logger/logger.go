@@ -111,6 +111,7 @@ func (l *RingLogger) Log(e LogEntry) {
 		e.Timestamp = time.Now()
 	}
 	e.Message = Redact(e.Message)
+	e.ErrorMessage = Redact(e.ErrorMessage)
 
 	l.mu.Lock()
 	l.entries[l.cursor] = e
@@ -128,13 +129,13 @@ func (l *RingLogger) Log(e LogEntry) {
 	l.mu.Unlock()
 }
 
-// Redact cleans sensitive credentials, tokens, or MAC addresses from messages.
+// Redact masks common credential and token formats in local messages.
 func Redact(s string) string {
 	s = tokenRegex.ReplaceAllString(s, "[REDACTED_CREDENTIAL]")
 	return s
 }
 
-// RedactStrict also masks MAC addresses and private subnets for diagnostic exports.
+// RedactStrict also masks MAC addresses. It cannot anonymize arbitrary text.
 func RedactStrict(s string) string {
 	s = Redact(s)
 	s = macRegex.ReplaceAllString(s, "XX:XX:XX:XX:XX:XX")
@@ -190,6 +191,17 @@ func (l *RingLogger) Query(opts FilterOptions) []LogEntry {
 	return matched
 }
 
+// DiagnosticEntry retains the operation timeline and categorized failures.
+// Free text, error details and metadata can contain user input, OS paths,
+// destination addresses or nested values that pattern matching cannot scrub.
+func (e LogEntry) DiagnosticEntry() LogEntry {
+	e.Message = "[redacted]"
+	e.ErrorMessage = ""
+	e.RecoveryAction = ""
+	e.Metadata = nil
+	return e
+}
+
 // ExportJSONL produces JSONL byte output.
 func (l *RingLogger) ExportJSONL(strictRedact bool) []byte {
 	entries := l.Query(FilterOptions{Limit: 10000})
@@ -197,8 +209,7 @@ func (l *RingLogger) ExportJSONL(strictRedact bool) []byte {
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
 		if strictRedact {
-			e.Message = RedactStrict(e.Message)
-			e.ErrorMessage = RedactStrict(e.ErrorMessage)
+			e = e.DiagnosticEntry()
 		}
 		b, _ := json.Marshal(e)
 		sb.Write(b)

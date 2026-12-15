@@ -4,9 +4,8 @@ package diagnostics
 
 import (
 	"encoding/json"
-	"os"
+	"fmt"
 	"runtime"
-	"strings"
 	"time"
 
 	"netpilot/internal/branding"
@@ -119,21 +118,33 @@ func (g *Generator) ToJSON(strictRedact bool) ([]byte, error) {
 }
 
 func sanitizeBundle(b ReportBundle) ReportBundle {
-	// Sanitize paths in environment
-	user := os.Getenv("USER")
-	if user == "" {
-		user = "x"
-	}
-
 	for i := range b.RecentOperations {
-		b.RecentOperations[i].Message = logger.RedactStrict(b.RecentOperations[i].Message)
-		b.RecentOperations[i].ErrorMessage = logger.RedactStrict(b.RecentOperations[i].ErrorMessage)
-		b.RecentOperations[i].Message = strings.ReplaceAll(b.RecentOperations[i].Message, user, "[USER]")
+		b.RecentOperations[i] = b.RecentOperations[i].DiagnosticEntry()
 	}
 
+	// The fields themselves are sensitive even on hosts with no USER
+	// environment variable. Keep the shape of each policy and make repeated
+	// adapter references recognizable only within this report.
+	adapterNames := make(map[string]string)
+	alias := func(name string) string {
+		if name == "" {
+			return ""
+		}
+		if adapterNames[name] == "" {
+			adapterNames[name] = fmt.Sprintf("adapter-%d", len(adapterNames)+1)
+		}
+		return adapterNames[name]
+	}
 	for i := range b.ActiveRules {
-		b.ActiveRules[i].AppPath = strings.ReplaceAll(b.ActiveRules[i].AppPath, user, "[USER]")
+		rule := &b.ActiveRules[i]
+		rule.ID = fmt.Sprintf("rule-%d", i+1)
+		rule.PreferredInterface = alias(rule.PreferredInterface)
+		rule.FallbackInterface = alias(rule.FallbackInterface)
+		for _, field := range []*string{&rule.AppName, &rule.AppPath, &rule.DomainPattern, &rule.CustomDNS} {
+			if *field != "" {
+				*field = "[redacted]"
+			}
+		}
 	}
-
 	return b
 }
