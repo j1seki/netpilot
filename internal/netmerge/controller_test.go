@@ -17,8 +17,7 @@ import (
 
 func TestStopSocks5ClosesClientConnections(t *testing.T) {
 	c := NewController(t.TempDir())
-	defer close(c.stopCh)
-	defer c.StopOwned()
+	defer c.Close()
 	if err := c.StartSocks5("0.0.0.0:0"); err == nil {
 		t.Fatal("SOCKS5 accepted an address outside loopback")
 	}
@@ -55,7 +54,7 @@ func TestStopSocks5ClosesClientConnections(t *testing.T) {
 func TestStopOwnedLeavesIndependentEngineRunning(t *testing.T) {
 	dir := t.TempDir()
 	c := NewController(dir)
-	defer close(c.stopCh)
+	defer c.Close()
 	record := state.Status{PID: 12345, Since: time.Now(), Updated: time.Now()}
 	state.Write(dir, record)
 	if err := c.StopOwned(); err != nil {
@@ -78,7 +77,7 @@ func TestStopOwnedLeavesIndependentEngineRunning(t *testing.T) {
 func TestCleanupStaleRefusesIndependentEngine(t *testing.T) {
 	dir := t.TempDir()
 	c := NewController(dir)
-	defer close(c.stopCh)
+	defer c.Close()
 	state.Write(dir, state.Status{PID: 12345, Updated: time.Now()})
 	if err := c.CleanupStale(); err == nil {
 		t.Fatal("cleanup accepted while the independent engine is active")
@@ -105,6 +104,7 @@ func TestNetMergeController(t *testing.T) {
 	defer os.RemoveAll(tempDir)
 
 	ctrl := NewController(tempDir)
+	defer ctrl.Close()
 	st, err := ctrl.GetStatus()
 	if err != nil {
 		t.Fatalf("GetStatus failed: %v", err)
@@ -135,6 +135,7 @@ func TestNetMergeController(t *testing.T) {
 	}
 
 	ctrl2 := NewController(tempDir)
+	defer ctrl2.Close()
 	cfg2 := ctrl2.GetConfig()
 	if cfg2.AutoPause != false || cfg2.MTU != 9000 || cfg2.IPv6Mode != "off" {
 		t.Errorf("persisted config did not match: %+v", cfg2)
@@ -164,12 +165,15 @@ func TestNetMergeController(t *testing.T) {
 	// Use an external config pointing at a nonexistent binary so the failure is fast
 	// and deterministic (no 12s daemon spawn).
 	extCtrl := NewController(tempDir)
+	defer extCtrl.Close()
 	missing := filepath.Join(tempDir, "does-not-exist-net-merge")
 	if _, err := extCtrl.SetCustomBinaryPath(missing); err == nil {
 		t.Fatal("must not select a nonexistent engine")
 	}
 	// Reproduce a previously selected executable being removed from disk.
+	extCtrl.mu.Lock()
 	extCtrl.config.EngineSource, extCtrl.config.BinaryPath = "external", missing
+	extCtrl.mu.Unlock()
 	if err := extCtrl.SetSystemWide(true); err == nil {
 		t.Errorf("expected SetSystemWide(true) to return an error for a missing binary, got nil")
 	}
@@ -194,7 +198,7 @@ func TestRoutingConfigDoesNotNeedRuntimeDirectory(t *testing.T) {
 	runtimeDir := filepath.Join(root, "not-yet-created-var-run-directory")
 	settingsDir := filepath.Join(root, "Application Support", "NetPilot")
 	c := newController(runtimeDir, settingsDir)
-	defer close(c.stopCh)
+	defer c.Close()
 	if err := c.SetRoutingMode("backup", "primary", "secondary"); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +206,7 @@ func TestRoutingConfigDoesNotNeedRuntimeDirectory(t *testing.T) {
 		t.Fatalf("GUI must not write to runtime directory: %v", err)
 	}
 	reopened := newController(runtimeDir, settingsDir)
-	defer close(reopened.stopCh)
+	defer reopened.Close()
 	if cfg := reopened.GetConfig(); cfg.RoutingMode != "backup" || cfg.PrimaryAdapter != "primary" || cfg.SecondaryAdapter != "secondary" {
 		t.Fatalf("routing preference did not survive restart: %+v", cfg)
 	}

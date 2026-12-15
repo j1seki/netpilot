@@ -33,9 +33,9 @@ func TestBinaryResolutionAndValidation(t *testing.T) {
 	}
 
 	// 1. Locate our downloaded net-merge binary for testing
-	downloadedBin := "/tmp/netmerge-download/net-merge"
-	if _, err := os.Stat(downloadedBin); err != nil {
-		t.Skip("downloaded net-merge binary not present at " + downloadedBin)
+	downloadedBin := os.Getenv("NETPILOT_TEST_ENGINE")
+	if downloadedBin == "" {
+		t.Skip("set NETPILOT_TEST_ENGINE to the absolute path of a net-merge executable")
 	}
 
 	// Test ValidateBinary directly with real binary
@@ -119,6 +119,7 @@ func TestBinaryResolutionAndValidation(t *testing.T) {
 	// 4. Test Controller Integration: set custom path, save and reload
 	stateDir := filepath.Join(tmpDir, "state")
 	ctrl := NewController(stateDir)
+	defer ctrl.Close()
 
 	// Initially with no custom path in clean state
 	initialInfo := ctrl.GetBinaryInfo()
@@ -135,6 +136,7 @@ func TestBinaryResolutionAndValidation(t *testing.T) {
 
 	// Recreate controller to ensure persistence
 	ctrl2 := NewController(stateDir)
+	defer ctrl2.Close()
 	loadedInfo := ctrl2.GetBinaryInfo()
 	if loadedInfo.CustomPath != customBin || !loadedInfo.IsValid {
 		t.Fatalf("reloaded controller lost custom path: %+v", loadedInfo)
@@ -154,6 +156,7 @@ func TestBinaryResolutionAndValidation(t *testing.T) {
 func TestBuiltinVsExternalEngineModesAndInactiveStandby(t *testing.T) {
 	tmpDir := t.TempDir()
 	ctrl := NewController(tmpDir)
+	defer ctrl.Close()
 
 	// 1. Default engine source is builtin, default close action is minimize, default routing mode is speed
 	cfg := ctrl.GetConfig()

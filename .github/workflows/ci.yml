@@ -68,7 +68,10 @@ jobs:
         run: go test ./internal/... ./cmd/...
       - name: Build NetPilot (Linux)
         if: runner.os == 'Linux'
-        run: go build -o /tmp/netpilot ./cmd/netpilot
+        run: |
+          go build -o /tmp/netpilot ./cmd/netpilot
+          go build -o "$RUNNER_TEMP/net-merge" ./cmd/net-merge
+          NETPILOT_TEST_ENGINE="$RUNNER_TEMP/net-merge" go test -race ./internal/netmerge ./internal/engine ./internal/tun
       - name: Build NetPilot (macOS)
         if: runner.os == 'macOS'
         run: go build -o /tmp/netpilot ./cmd/netpilot

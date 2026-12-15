@@ -170,6 +170,10 @@ func (sl *Slot) ip(f Family) net.IP {
 	return sl.addr.Load().ip(f)
 }
 
+// Index returns the current OS interface index. Socket binding uses a single
+// slotAddr snapshot so the index and source IP always belong to the same scan.
+func (sl *Slot) Index() int { return sl.addr.Load().index }
+
 type SlotStats struct {
 	Name              string
 	IP                string
@@ -442,8 +446,9 @@ func normAddr(n nics.Nic) *slotAddr {
 }
 
 // Update applies a re-scan: keeps counters of known NICs, picks up changed addresses (DHCP
-// renewal, a new IPv6 prefix), adds new ones (a tether plugged in later), and drops vanished
-// ones once their last flow ends. Adapters are keyed by name.
+// renewal, a new IPv6 prefix) and a changed interface index (an adapter plugged back in), adds new
+// ones (a tether plugged in later), and drops vanished ones once their last flow ends. Adapters are
+// keyed by name.
 func (s *Scheduler) Update(nics []nics.Nic) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
