@@ -798,3 +798,20 @@ button:disabled {
 
 .import-preview { background: var(--bg-primary); border: 1px solid var(--border-color); padding: 12px; margin-bottom: 12px; border-radius: 8px; }
 .import-preview p { margin: 6px 0; line-height: 1.5; font-size: 12px; color: var(--text-secondary); }
+
+.merge-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.merge-feedback, .merge-state { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.merge-feedback { position: sticky; top: 0; z-index: 3; justify-content: space-between; background: var(--surface-success); box-shadow: var(--card-shadow); }
+.merge-feedback.mobile-error { background: var(--surface-danger); }
+.merge-state { padding: 6px 2px; font-size: 12px; color: var(--text-secondary); }
+.merge-state strong { color: var(--text-primary); }
+.merge-state .mobile-warning { margin: 0; }
+.merge-table { overflow-x: auto; }
+.merge-table table { min-width: 810px; }
+.merge-table td { overflow-wrap: anywhere; }
+.merge-page .card-title { flex-wrap: wrap; gap: 8px; }
+.merge-page .grid-2 > .card { min-width: 0; }
+.merge-page .btn { white-space: nowrap; }
+.merge-page button[aria-pressed='true'] { opacity: .85; }
+.merge-page .grid-2 select { min-width: 0; }
+.merge-page .grid-2 select + button { margin-top: 5px; }

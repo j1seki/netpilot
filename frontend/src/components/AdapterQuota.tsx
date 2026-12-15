@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type AdapterCapRecord, type NetMergeStatus } from '../api/wails';
 
-export function AdapterQuota({ status }: { status: NetMergeStatus | null }) {
+export function AdapterQuota({ status, active }: { status: NetMergeStatus | null; active: boolean }) {
   const [caps, setCaps] = useState<AdapterCapRecord[]>([]);
   const [adapterChoice, setAdapterChoice] = useState('');
   const [draft, setDraft] = useState<string | null>(null);
@@ -11,11 +11,12 @@ export function AdapterQuota({ status }: { status: NetMergeStatus | null }) {
   const refresh = useCallback(async () => setCaps(await api.getAdapterCaps()), []);
 
   useEffect(() => {
+    if (!active) return;
     const load = () => refresh().catch(err => setError(String(err)));
     void load();
     const timer = setInterval(load, 5000);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, active]);
 
   const liveNames = (status?.nics ?? []).filter(slot => slot.Present).map(slot => slot.Name);
   const adapters = [...new Set([...liveNames, ...caps.map(cap => cap.interfaceName)])];

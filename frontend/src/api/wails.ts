@@ -942,9 +942,9 @@ export const api = {
     return requireApi(res, 'netmerge/config');
   },
 
-  async saveNetMergeConfig(cfg: NetMergeConfig): Promise<void> {
+  async updateTunnel(cfg: Partial<Pick<NetMergeConfig, 'ipv6Mode' | 'mtu' | 'autoWeight'>>): Promise<void> {
     await fetchApi<void>('netmerge/config', {
-      method: 'POST',
+      method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(cfg),
     });

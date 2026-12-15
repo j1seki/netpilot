@@ -192,7 +192,7 @@ export const App: React.FC = () => {
         </div>}
         {visitedTabs.netmerge && (
           <div hidden={currentTab !== 'netmerge'}>
-            <NetMergeView active={view === 'advanced' && currentTab === 'netmerge'} />
+            <NetMergeView telemetry={telemetry} active={view === 'advanced' && currentTab === 'netmerge'} />
           </div>
         )}
         {visitedTabs.connectivity && (
