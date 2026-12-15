@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { api } from '../api/wails';
 
 export function ExecutablePath({ path }: { path?: string }) {
   const [result, setResult] = useState('');
@@ -9,15 +10,7 @@ export function ExecutablePath({ path }: { path?: string }) {
   const copy = async (event: React.MouseEvent) => {
     event.stopPropagation();
     try {
-      const copied = await navigator.clipboard?.writeText(path).then(() => true, () => false);
-      if (!copied) {
-        const response = await fetch('/api/clipboard/copy', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: path }),
-        });
-        if (!response.ok || !(await response.json()).copied) throw new Error('Clipboard unavailable');
-      }
+      await api.copyText(path);
       setResult('Copied');
     } catch {
       if (!text.current) return;

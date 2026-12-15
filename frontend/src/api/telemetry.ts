@@ -43,11 +43,17 @@ export function useTelemetry() {
   const [history, setHistory] = useState<TrafficSample[]>([]);
   const [error, setError] = useState('');
   const latest = useRef(0);
-  const lastFrame = useRef(0);
+  const lastFrame = useRef(-Infinity);
   const receive = useCallback((payload: TelemetryPayload) => {
     if (!payload?.netMerge?.config || !Array.isArray(payload.interfaces)) return;
     const next = sample(payload);
-    if (!Number.isFinite(next.at) || next.at < latest.current) return;
+    if (!Number.isFinite(next.at)) return;
+    // Ignore an older in-flight refresh. A large backwards clock correction
+    // (for example after VM resume) starts a new timeline.
+    if (next.at < latest.current) {
+      if (latest.current - next.at < 5000) return;
+      setHistory([]);
+    }
     latest.current = next.at;
     setData(payload);
     setError('');
@@ -74,11 +80,11 @@ export function useTelemetry() {
     let polling = false;
     const stop = subscribeTelemetry(payload => {
       if (disposed) return;
-      lastFrame.current = Date.now();
+      lastFrame.current = performance.now();
       receive(payload);
     });
     const fallback = async () => {
-      if (polling || Date.now() - lastFrame.current < 2200) return;
+      if (polling || performance.now() - lastFrame.current < 2200) return;
       polling = true;
       await refresh();
       polling = false;

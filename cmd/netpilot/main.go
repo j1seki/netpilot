@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -237,39 +238,40 @@ func main() {
 	}()
 	service.StartMonitors(ctx)
 
-	// The desktop primarily uses the Wails route. Keep the loopback API for
-	// headless clients and webviews that can't use that route for streaming.
-	server := &http.Server{
-		Addr:              localAPIAddress,
-		Handler:           newLocalAPIHandler(service),
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       30 * time.Second,
-	}
-	defer server.Close()
-	go func() {
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			ringLog.Log(logger.LogEntry{
-				Level:     logger.LevelError,
-				Component: "LocalAPI",
-				Message:   fmt.Sprintf("Loopback API listener failed: %v", err),
-			})
-		}
-	}()
-
 	stopForwarding := func() {
 		cancel()
 		service.mcp.stop()
-		_ = server.Close()
 		if err := service.stopForwarding(); err != nil {
 			fmt.Fprintf(os.Stderr, "stop NetPilot forwarding on exit: %v\n", err)
 		}
 	}
 	if *headless {
+		// Desktop requests use the private Wails route. Only an explicitly
+		// started headless daemon needs the loopback control listener.
+		listener, err := net.Listen("tcp4", localAPIAddress)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "cannot start the local NetPilot API on %s: %v\n", localAPIAddress, err)
+			stopForwarding()
+			os.Exit(1)
+		}
+		server := &http.Server{
+			Handler:           newLocalAPIHandler(service),
+			ReadHeaderTimeout: 5 * time.Second,
+			IdleTimeout:       30 * time.Second,
+		}
 		signals, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		go func() {
+			<-signals.Done()
+			_ = server.Close()
+		}()
 		fmt.Printf("%s v%s daemon running in headless mode (%s)...\n", branding.AppName, branding.AppVersion, modeCtrl.Current())
-		<-signals.Done()
+		err = server.Serve(listener)
 		stopForwarding()
+		if err != nil && err != http.ErrServerClosed {
+			fmt.Fprintf(os.Stderr, "local NetPilot API stopped: %v\n", err)
+			os.Exit(1)
+		}
 		return
 	}
 

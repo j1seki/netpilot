@@ -2089,6 +2089,12 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path = strings.TrimPrefix(path, "api/")
 
 	if path == "events" {
+		// The Windows asset server buffers the entire response until the
+		// handler returns. Its wrapper still advertises http.Flusher.
+		if runtime.GOOS == "windows" && r.Host != localAPIAddress {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		s.serveEvents(w, r)
 		return
 	}
@@ -2370,6 +2376,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case path == "telemetry":
+		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(s.telemetry())
 
 	case path == "interfaces":

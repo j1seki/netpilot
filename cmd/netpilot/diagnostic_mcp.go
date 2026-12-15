@@ -242,16 +242,16 @@ func (s *NetPilotService) diagnosticMCPHandler(host, token string) http.Handler 
 		})
 	type testInput struct {
 		Adapter  string `json:"adapter,omitempty" jsonschema:"Desktop interface name for the phone tether, or empty for detection"`
-		SafeOnly bool   `json:"safeOnly,omitempty" jsonschema:"Skip disruption checks. The default is a full run."`
+		SafeOnly *bool  `json:"safeOnly,omitempty" jsonschema:"Skip disruptive checks by default. Set false for a full run."`
 	}
 	var runningTests sync.Mutex
-	mcp.AddTool(server, &mcp.Tool{Name: "run_diagnostics", Description: "Run all automated NetPilot checks, including a failover test with real diagnostic sockets and isolated network failures. Returns the exportable report.", Annotations: readOnly},
+	mcp.AddTool(server, &mcp.Tool{Name: "run_diagnostics", Description: "Run NetPilot diagnostics and return the report. Set safeOnly to false to include the optional live failover and isolated failure checks."},
 		func(_ context.Context, _ *mcp.CallToolRequest, input testInput) (*mcp.CallToolResult, testrunner.UnifiedTestReport, error) {
 			if !runningTests.TryLock() {
 				return nil, testrunner.UnifiedTestReport{}, errors.New("a diagnostic run is already in progress")
 			}
 			defer runningTests.Unlock()
-			return nil, s.RunAllUnified(input.SafeOnly, input.Adapter), nil
+			return nil, s.RunAllUnified(input.SafeOnly == nil || *input.SafeOnly, input.Adapter), nil
 		})
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

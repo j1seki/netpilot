@@ -693,6 +693,24 @@ export interface TelemetryPayload {
 }
 
 export const api = {
+  async copyText(text: string): Promise<void> {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch {
+        // WebKit can deny the browser clipboard even inside a desktop app.
+      }
+    }
+    const response = await fetchApi<{ copied: boolean }>('clipboard/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    if (!response?.copied) throw new Error('Clipboard unavailable');
+  },
+
+
   async getTelemetry(): Promise<TelemetryPayload> {
     return requireApi(await fetchApi<TelemetryPayload>('telemetry'), 'telemetry');
   },
@@ -1299,7 +1317,8 @@ export const api = {
 // Some embedded webviews buffer EventSource until the response finishes.
 // The consumer checks for fresh frames and uses the snapshot endpoint as needed.
 export function subscribeTelemetry(onEvent: (payload: TelemetryPayload) => void): () => void {
-  if (typeof EventSource === 'undefined') return () => {};
+  // WebView2 buffers responses on Wails' private asset origin until EOF.
+  if (window.location.hostname === 'wails.localhost' || typeof EventSource === 'undefined') return () => {};
   let stream: EventSource;
   try {
     stream = new EventSource('/api/events');

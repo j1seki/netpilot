@@ -14,7 +14,8 @@ export function DiagnosticMCP() {
     try {
       const result = await api.getDiagnosticMCP();
       setStatus(result);
-      setAddress(current => result.addresses.some(item => item.ip === current) ? current : '127.0.0.1');
+      const bound = result.running && result.endpoint ? new URL(result.endpoint).hostname : '';
+      setAddress(current => bound || (result.addresses.some(item => item.ip === current) ? current : '127.0.0.1'));
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -39,11 +40,10 @@ export function DiagnosticMCP() {
 
   const copy = async (value: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(value);
+      await api.copyText(value);
       setNotice(label + ' copied.');
     } catch {
-      if (label === 'Token') setShowToken(true);
-      setNotice('Select and copy the value from its field.');
+      setNotice(label === 'Token' ? 'Choose Show token to copy it manually.' : 'Select and copy the value from its field.');
     }
   };
 
@@ -58,7 +58,7 @@ export function DiagnosticMCP() {
         {!status ? 'Checking…' : status.running ? 'Listening' : 'Stopped'}
       </span>
     </div>
-    <p className="process-network-note">Share adapter and process snapshots and run the safe diagnostic suite from an MCP client.</p>
+    <p className="process-network-note">Clients with the token can read adapter and socket details and run diagnostics. Disruptive checks are skipped by default. Stop the server to revoke access.</p>
     <div className="diagnostic-controls mcp-controls">
       <div className="diagnostic-field">
         <label htmlFor="mcp-address">Listen on</label>
