@@ -232,6 +232,7 @@ type Scheduler struct {
 	apps         map[uint16]*appPeers
 	coolOn       atomic.Bool
 	coolMbps     float64
+	check        InternetCheck // guarded by mu
 }
 
 func NewScheduler(nics []nics.Nic) *Scheduler {
@@ -301,12 +302,16 @@ func (s *Scheduler) SetProbeTargets(v4, v6 []string) {
 			continue
 		}
 		*current = targets
-		for _, slot := range s.slots {
-			slot.probing[f] = nil
-			slot.lastProbe[f] = time.Time{}
-			slot.heard[f] = time.Time{}
-			slot.rttOK[f] = false
-		}
+		s.invalidateProbesLocked(Family(f))
+	}
+}
+
+func (s *Scheduler) invalidateProbesLocked(f Family) {
+	for _, slot := range s.slots {
+		slot.probing[f] = nil
+		slot.lastProbe[f] = time.Time{}
+		slot.heard[f] = time.Time{}
+		slot.rttOK[f] = false
 	}
 }
 

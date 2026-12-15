@@ -2,12 +2,15 @@ package state
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"netpilot/internal/engine"
+	"netpilot/internal/logx"
 )
 
 // The elevated process can't be signalled from a normal shell, so control goes through files in
@@ -69,9 +72,34 @@ func Write(dir string, st Status) {
 		return
 	}
 	tmp := filepath.Join(dir, "status.json.tmp")
-	if os.WriteFile(tmp, b, 0o644) == nil {
-		_ = replaceFile(tmp, filepath.Join(dir, "status.json"))
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		warnWrite("warning: writing the status: %v\n", err)
+		return
 	}
+	// Readers poll status.json (`net-merge on|off` every 150 ms, the tray once a second) and Windows
+	// refuses a rename over a file someone has open. A lost write is not a missed update: Read then
+	// sees a stale Updated, reports the instance as off, and `net-merge on` says it did not take
+	// effect while the tray menu shows it paused. So wait for the reader, and say so if it still fails.
+	err = ReplaceFile(tmp, filepath.Join(dir, "status.json"))
+	warnWrite("warning: updating the status: %v\n", err)
+}
+
+// lastWriteErr is the failure Write last logged. Write runs once a second, so a failure that lasts is
+// logged once, not every second. Only the status loop calls Write.
+var lastWriteErr string
+var writeErrMu sync.Mutex
+
+func warnWrite(format string, err error) {
+	writeErrMu.Lock()
+	defer writeErrMu.Unlock()
+	msg := ""
+	if err != nil {
+		msg = fmt.Sprintf(format, err)
+	}
+	if msg != "" && msg != lastWriteErr {
+		logx.Printf("%s", msg)
+	}
+	lastWriteErr = msg
 }
 
 func Clear(dir string) { os.Remove(filepath.Join(dir, "status.json")) }

@@ -360,11 +360,11 @@ func TestProbeAgainstLocalListener(t *testing.T) {
 	}()
 	s := NewScheduler([]nics.Nic{nic("A", "127.0.0.2", 1)})
 	s.SetProbeTargets([]string{ln.Addr().String()}, nil)
-	if up, _ := probe(s.slots[0].addr.Load(), Fam4, s.probeTargets(Fam4)); !up {
+	if up, _ := probe(s.slots[0].addr.Load(), Fam4, s.probeTargets(Fam4), s.InternetCheck()); !up {
 		t.Fatal("probe should pass against a reachable target")
 	}
 	ln.Close()
-	if up, _ := probe(s.slots[0].addr.Load(), Fam4, s.probeTargets(Fam4)); up {
+	if up, _ := probe(s.slots[0].addr.Load(), Fam4, s.probeTargets(Fam4), s.InternetCheck()); up {
 		t.Fatal("probe should fail once the target is gone")
 	}
 }
@@ -794,7 +794,7 @@ func TestGameModeActivityWindowAndIgnoredPorts(t *testing.T) {
 // A torrent client's DHT also sends small packets steadily, but to far more peers than a game.
 func TestManyPeersIsNotAGame(t *testing.T) {
 	now := time.Now()
-	u := &udpFlowActivity{}
+	u := &udpFlowActivity{app: &appPeers{}} // what trackUDP hands a socket
 	for i := range 300 {
 		now = now.Add(100 * time.Millisecond)
 		u.record(120, &net.UDPAddr{IP: net.IPv4(10, 1, byte(i>>8), byte(i)), Port: 6881}, now)

@@ -19,6 +19,7 @@ import (
 
 	"netpilot/internal/logx"
 	"netpilot/internal/nics"
+	"netpilot/internal/state"
 )
 
 // Both callers already run elevated and have checked wintun.dll (platform.CheckDriver), so a failure
@@ -294,7 +295,30 @@ func markWeakHostIndexesFailed(failed map[int]bool, indexes []string) {
 
 // persistStrongHostRestoreLocked writes the recovery journal while strongHost.mu is held.
 func persistStrongHostRestoreLocked() error {
-	return os.WriteFile(strongHostFile, []byte(strings.Join(strongHost.restore, "\n")), 0o600)
+	return writeStrongHostFile([]byte(strings.Join(strongHost.restore, "\n")))
+}
+
+// writeStrongHostFile notes what to put back after a crash. The file sits in the Temp folder, where a
+// program running as this user without admin rights can write, and this process runs elevated: writing
+// through a name such a program planted there (a symbolic link to a file of its choosing) would make
+// net-merge overwrite that file. So the content goes into a new file of our own, and is renamed into
+// place: a rename replaces the name, it never writes through a link.
+func writeStrongHostFile(b []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(strongHostFile), "net-merge-weakhost-*.tmp")
+	if err == nil {
+		tmp := f.Name()
+		_, err = f.Write(b)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil {
+			err = state.ReplaceFile(tmp, strongHostFile) // waits for a scanner that has the note open
+		}
+		if err != nil {
+			os.Remove(tmp)
+		}
+	}
+	return err
 }
 
 func stopStrongHost() {
