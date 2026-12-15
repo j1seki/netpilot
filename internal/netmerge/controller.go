@@ -1199,6 +1199,9 @@ type TunnelChanges struct {
 }
 
 func (c *Controller) UpdateTunnel(changes TunnelChanges) error {
+	if changes.MTU == nil && changes.IPv6Mode == nil && changes.AutoWeight == nil {
+		return fmt.Errorf("choose a tunnel setting to change")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	cfg := c.config

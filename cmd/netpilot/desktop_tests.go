@@ -60,7 +60,7 @@ func (b *desktopTestBridge) check(key, name, evidence string) (testrunner.TestSt
 func (b *desktopTestBridge) serveResult(w http.ResponseWriter, r *http.Request) {
 	var body desktopTestResult
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if !decodeAPIObject(w, r, &body) {
+	if !decodeAPIObject(w, r, &body, "id", "passed") {
 		return
 	}
 	b.mu.Lock()

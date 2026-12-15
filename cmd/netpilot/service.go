@@ -973,6 +973,10 @@ func (s *NetPilotService) GetAdapterCaps() ([]db.AdapterCapRecord, error) {
 
 // SaveAdapterCap persists speed limits and quotas for an interface.
 func (s *NetPilotService) SaveAdapterCap(ac db.AdapterCapRecord) error {
+	ac.InterfaceName = strings.TrimSpace(ac.InterfaceName)
+	if ac.InterfaceName == "" || ac.RxLimitMbps < 0 || ac.TxLimitMbps < 0 || ac.DataQuotaMB < 0 || ac.DataUsedMB < 0 {
+		return fmt.Errorf("choose an adapter and enter non-negative limits and usage")
+	}
 	op := s.ringLog.StartOperation("SaveAdapterCap", "FailoverEngine", string(s.modeCtrl.Current()), "common", "")
 	err := s.database.SaveAdapterCap(ac)
 	if err != nil {
@@ -2119,7 +2123,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	case path == "mobile/settings":
 		var req mobileSettingsRequest
-		if !decodeAPIObject(w, r, &req) {
+		if !decodeAPIObject(w, r, &req, "mtu", "ipv6Mode", "scheduling") {
 			return
 		}
 		st, err := s.saveMobileSettings(req)
@@ -2136,7 +2140,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			DryRun   bool     `json:"dryRun"`
 			Adapters []string `json:"adapters"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "profile", "dryRun") {
 			return
 		}
 		st, err := s.ApplyHotspotTo(r.Context(), body.Profile, body.DryRun, body.Adapters)
@@ -2160,7 +2164,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Enabled bool `json:"enabled"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "enabled") {
 			return
 		}
 		st, err := s.SetHotspotAutoApply(body.Enabled)
@@ -2177,7 +2181,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Probe4     []string `json:"probeTargetsV4"`
 			Probe6     []string `json:"probeTargetsV6"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "scheduling") {
 			return
 		}
 		if err := s.netmergeCtrl.SetSchedulerSettings(body.Scheduling, body.Probe4, body.Probe6); err != nil {
@@ -2266,7 +2270,13 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Channel   *string `json:"channel"`
 			AutoCheck *bool   `json:"autoCheck"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		if !decodeAPIObject(w, r, &body) {
+			return
+		}
+		if body.Channel == nil && body.AutoCheck == nil {
+			invalidRequest(w, "choose an update channel or change automatic checking")
+			return
+		}
 		if body.Channel != nil {
 			if _, err := s.SetUpdateChannel(*body.Channel); err != nil {
 				w.WriteHeader(http.StatusBadRequest)
@@ -2304,7 +2314,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Text string `json:"text"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "text") {
 			return
 		}
 		if s.copyText == nil || !s.copyText(body.Text) {
@@ -2317,7 +2327,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "notifications":
 		if r.Method == http.MethodPost {
 			var prefs notificationPreferences
-			if !decodeAPIObject(w, r, &prefs) {
+			if !decodeAPIObject(w, r, &prefs, "desktop", "links", "quotas", "updates") {
 				return
 			}
 			if err := s.setNotifications(prefs); err != nil {
@@ -2345,7 +2355,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				Mode      string `json:"mode"`
 				ForceLive bool   `json:"forceLive"`
 			}
-			if !decodeAPIObject(w, r, &body) {
+			if !decodeAPIObject(w, r, &body, "mode") {
 				return
 			}
 			st, err := s.SetExecutionMode(body.Mode, body.ForceLive)
@@ -2393,7 +2403,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "rules":
 		if r.Method == http.MethodPost {
 			var rule db.RuleRecord
-			if !decodeAPIObject(w, r, &rule) {
+			if !decodeAPIObject(w, r, &rule, "id", "enabled") {
 				return
 			}
 			if err := s.SaveRule(rule); err != nil {
@@ -2465,7 +2475,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Adapter        string `json:"adapter"`
 			SkipDisruptive bool   `json:"skipDisruptive"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "skipDisruptive") {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(s.RunAllUnified(body.SkipDisruptive, body.Adapter))
@@ -2507,7 +2517,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "adapter-caps":
 		if r.Method == http.MethodPost {
 			var capRec db.AdapterCapRecord
-			if !decodeAPIObject(w, r, &capRec) {
+			if !decodeAPIObject(w, r, &capRec, "interfaceName", "enabled", "dataQuotaMb", "dataUsedMb") {
 				return
 			}
 			if err := s.SaveAdapterCap(capRec); err != nil {
@@ -2570,7 +2580,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			On bool `json:"on"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "on") {
 			return
 		}
 		if err := s.SetNetMergeMode(body.On); err != nil {
@@ -2584,7 +2594,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Enabled bool `json:"enabled"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "enabled") {
 			return
 		}
 		if err := s.SetNetMergeAutostart(body.Enabled); err != nil {
@@ -2599,7 +2609,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Adapter string  `json:"adapter"`
 			Mbps    float64 `json:"mbps"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "adapter", "mbps") {
 			return
 		}
 		if err := s.SetNetMergeLimit(body.Adapter, body.Mbps); err != nil {
@@ -2626,7 +2636,11 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Action  string `json:"action"` // "start" or "stop"
 			Address string `json:"address"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "action") {
+			return
+		}
+		if body.Action != "start" && body.Action != "stop" {
+			invalidRequest(w, "choose start or stop for the SOCKS5 proxy")
 			return
 		}
 		if body.Action == "start" {
@@ -2658,7 +2672,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"status": "saved"})
 		} else if r.Method == http.MethodPost {
 			var cfg netmerge.Config
-			if !decodeAPIObject(w, r, &cfg) {
+			if !decodeAPIObject(w, r, &cfg, "mtu", "ipv6Mode", "routingMode") {
 				return
 			}
 			if err := s.SaveNetMergeConfig(cfg); err != nil {
@@ -2693,9 +2707,8 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Tag string `json:"tag"`
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Invalid release selection"})
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		if !decodeAPIObject(w, r, &body, "tag") {
 			return
 		}
 		info, err := s.netmergeCtrl.InstallRelease(r.Context(), body.Tag)
@@ -2709,8 +2722,8 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "netmerge/binary":
 		if r.Method == http.MethodPost {
 			var body struct {
-				Source string `json:"source"`
-				Path   string `json:"path"`
+				Source string  `json:"source"`
+				Path   *string `json:"path"`
 			}
 			if !decodeAPIObject(w, r, &body) {
 				return
@@ -2718,9 +2731,16 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			var info netmerge.BinaryInfo
 			var err error
 			if body.Source != "" {
-				info, err = s.SetNetMergeEngineSource(body.Source, body.Path)
+				var path string
+				if body.Path != nil {
+					path = *body.Path
+				}
+				info, err = s.SetNetMergeEngineSource(body.Source, path)
+			} else if body.Path != nil {
+				info, err = s.SetNetMergeBinaryPath(*body.Path)
 			} else {
-				info, err = s.SetNetMergeBinaryPath(body.Path)
+				invalidRequest(w, "choose an engine source or path")
+				return
 			}
 			if err != nil {
 				w.WriteHeader(http.StatusBadRequest)
@@ -2747,7 +2767,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Primary   string `json:"primary"`
 			Secondary string `json:"secondary"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "mode") {
 			return
 		}
 		if err := s.SetNetMergeRoutingMode(body.Mode, body.Primary, body.Secondary); err != nil {
@@ -2762,7 +2782,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			var body struct {
 				Action string `json:"action"`
 			}
-			if !decodeAPIObject(w, r, &body) {
+			if !decodeAPIObject(w, r, &body, "action") {
 				return
 			}
 			if err := s.SetCloseAction(body.Action); err != nil {
@@ -2779,10 +2799,14 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Show bool `json:"show"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "show") {
 			return
 		}
-		_ = s.SetConsoleWindow(body.Show)
+		if err := s.SetConsoleWindow(body.Show); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]bool{"visible": body.Show})
 
 	case path == "ttl/inspect":
@@ -2802,7 +2826,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Ifaces   []string `json:"ifaces"`
 			DryRun   bool     `json:"dryRun"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "dryRun") {
 			return
 		}
 		out, err := s.ApplyTTL(r.Context(), body.BumpIPv4, body.BumpIPv6, body.Policy, body.Ifaces, body.DryRun)
@@ -2817,7 +2841,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			DryRun bool `json:"dryRun"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "dryRun") {
 			return
 		}
 		out, err := s.RestoreTTL(r.Context(), body.DryRun)
@@ -2890,7 +2914,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				InterfaceName string `json:"interfaceName"`
 				Label         string `json:"label"`
 			}
-			if !decodeAPIObject(w, r, &body) {
+			if !decodeAPIObject(w, r, &body, "interfaceName", "label") {
 				return
 			}
 			if err := s.SaveAdapterLabel(body.InterfaceName, body.Label); err != nil {
@@ -2922,7 +2946,11 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Scope     string `json:"scope"`
 			Interface string `json:"interface"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "scope") {
+			return
+		}
+		if strings.TrimSpace(body.Scope) == "" {
+			invalidRequest(w, "choose which usage records to reset")
 			return
 		}
 		res, err := s.ResetDataUsage(body.Scope, body.Interface)

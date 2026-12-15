@@ -576,9 +576,6 @@ func (d *Database) ResetUsage(scope, interfaceName string) (ResetUsageResult, er
 
 	scope = strings.ToLower(strings.TrimSpace(scope))
 	interfaceName = strings.TrimSpace(interfaceName)
-	if scope == "" {
-		scope = "all"
-	}
 	switch scope {
 	case "adapter", "daily", "monthly", "all":
 	default:

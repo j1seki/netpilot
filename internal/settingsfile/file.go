@@ -4,6 +4,8 @@ package settingsfile
 import (
 	"os"
 	"path/filepath"
+
+	"netpilot/internal/state"
 )
 
 // Write publishes a private file by replacing its destination only after
@@ -26,5 +28,5 @@ func Write(path string, data []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(f.Name(), path)
+	return state.ReplaceFile(f.Name(), path)
 }

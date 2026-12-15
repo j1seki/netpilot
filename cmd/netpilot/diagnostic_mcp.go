@@ -281,7 +281,7 @@ func (s *NetPilotService) serveDiagnosticMCP(w http.ResponseWriter, r *http.Requ
 			Enabled bool   `json:"enabled"`
 			Address string `json:"address"`
 		}
-		if !decodeAPIObject(w, r, &body) {
+		if !decodeAPIObject(w, r, &body, "enabled") {
 			return
 		}
 		if body.Enabled {
