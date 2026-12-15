@@ -502,7 +502,14 @@ func (r *Runner) runLinuxCases(capRep capability.Report) []CaseResult {
 func checkLinuxNamespace() (TestStatus, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "unshare", "--net", "--", "cat", "/proc/net/dev").CombinedOutput()
+	// Rootless desktop sessions can use a disposable user namespace to
+	// create the child network namespace without changing host privileges.
+	output, err := exec.CommandContext(ctx, "unshare", "--user", "--map-root-user", "--net", "--", "cat", "/proc/net/dev").CombinedOutput()
+	if err != nil {
+		// An elevated process may support network namespaces but disallow
+		// nested user namespaces.
+		output, err = exec.CommandContext(ctx, "unshare", "--net", "--", "cat", "/proc/net/dev").CombinedOutput()
+	}
 	if err != nil {
 		return StatusBlocked, fmt.Sprintf("Cannot start a disposable network namespace: %v %s", err, strings.TrimSpace(string(output)))
 	}

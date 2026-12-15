@@ -32,6 +32,7 @@ import (
 	"netpilot/internal/netmerge"
 	"netpilot/internal/rules"
 	"netpilot/internal/scenarios"
+	"netpilot/internal/settingsfile"
 	"netpilot/internal/state"
 	"netpilot/internal/testrunner"
 	"netpilot/internal/ttlmgr"
@@ -107,7 +108,7 @@ func main() {
 		report := testService.RunAllUnified(*safeTests, *tetherAdapter)
 		data, err := json.MarshalIndent(report, "", "  ")
 		if err == nil {
-			err = os.WriteFile(*testReport, append(data, '\n'), 0o600)
+			err = settingsfile.Write(*testReport, append(data, '\n'))
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "could not export tests: %v\n", err)

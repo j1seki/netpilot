@@ -161,23 +161,22 @@ func checkHotspotProfile() (testrunner.TestStatus, string) {
 	settings := cfg.MobileSettings()
 	settings.MTU, settings.IPv6Mode, settings.Scheduling = 1375, "on", "low-latency"
 	settings.ProbeTargetsV4 = []string{"192.0.2.10:443"}
+	settings.InternetCheck, settings.CheckDNS = "custom", []string{"192.0.2.53:5353"}
 	if _, err := svc.saveMobileSettings(mobileSettingsRequest{MobileSettings: settings}); err != nil {
 		return testrunner.StatusFail, "Apply customized Mobile settings: " + err.Error()
 	}
 	custom := controller.GetConfig()
-	if custom.MTU != settings.MTU || custom.IPv6Mode != settings.IPv6Mode || custom.Scheduling != settings.Scheduling ||
-		!slices.Equal(custom.ProbeTargetsV4, settings.ProbeTargetsV4) || custom.RoutingMode != initial.RoutingMode {
+	if !custom.MobileSettings().Equal(settings) || custom.RoutingMode != initial.RoutingMode {
 		return testrunner.StatusFail, "Combined Mobile settings did not save together or changed Backup mode"
 	}
 	if _, err := svc.RevertHotspot(ctx); err != nil {
 		return testrunner.StatusFail, "Restore customized Mobile settings: " + err.Error()
 	}
 	restored := controller.GetConfig()
-	if restored.MTU != cfg.MTU || restored.IPv6Mode != cfg.IPv6Mode || restored.Scheduling != cfg.Scheduling ||
-		!slices.Equal(restored.ProbeTargetsV4, cfg.ProbeTargetsV4) {
+	if !restored.MobileSettings().Equal(cfg.MobileSettings()) {
 		return testrunner.StatusFail, "Restore did not restore all Mobile fields"
 	}
-	return testrunner.StatusPass, "Verified preset preview, customized MTU, IPv6, scheduling and probes, and restoration without changing the Backup adapters"
+	return testrunner.StatusPass, "Verified preset preview, customized MTU, IPv6, scheduling, TCP and DNS checks, and restoration without changing the Backup adapters"
 }
 
 func checkConfigRoundTrip() (testrunner.TestStatus, string) {

@@ -48,7 +48,7 @@ func liveRoutingChecks(tetherAdapter string) []inProcTest {
 }
 
 func findLiveRoutingTarget(tetherAdapter string) (routingTarget, error) {
-	found, _, err := nics.DiscoverNicsDetailed(nil, nil)
+	found, _, err := nics.DiscoverNicsWithFallback(nil, nil)
 	if err != nil {
 		return routingTarget{}, fmt.Errorf("discover eligible adapters: %w", err)
 	}
