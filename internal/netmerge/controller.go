@@ -57,9 +57,10 @@ type StatusInfo struct {
 	IsRunning         bool               `json:"isRunning"`
 	PID               int                `json:"pid"`
 	Mode              string             `json:"mode"`
-	RoutingMode       string             `json:"routingMode"`    // "speed" or "backup"
-	DefaultAdapter    string             `json:"defaultAdapter"` // "net-merge" when active, "System Default" when inactive
-	ActiveAdapter     string             `json:"activeAdapter"`  // currently active primary/failover adapter or "net-merge"
+	RoutingMode       string             `json:"routingMode"`            // "speed" or "backup"
+	DefaultAdapter    string             `json:"defaultAdapter"`         // "net-merge" when active, "System Default" when inactive
+	ActiveUplink      string             `json:"activeUplink,omitempty"` // raw adapter name in Backup mode
+	ActiveAdapter     string             `json:"activeAdapter"`          // currently active primary/failover adapter or "net-merge"
 	V6State           string             `json:"v6State"`
 	UptimeSec         int64              `json:"uptimeSec"`
 	Autostart         bool               `json:"autostart"`
@@ -558,12 +559,9 @@ func (c *Controller) ownsPolicyTunnel(st *state.Status) bool {
 		st.PID == c.launchedPID && st.Since.Equal(c.launchedSince)
 }
 
-func resolveActiveAdapter(isRunning bool, cfg Config, snap []engine.SlotStats) string {
-	if !isRunning {
-		return "System Default"
-	}
+func resolveActiveAdapter(cfg Config, snap []engine.SlotStats) (string, string) {
 	if cfg.RoutingMode != "backup" {
-		return "net-merge"
+		return "", "net-merge"
 	}
 	// Match the scheduler's health tiers. The dashboard shows the IPv4
 	// route when available and the IPv6 route on IPv6-only networks.
@@ -583,7 +581,7 @@ func resolveActiveAdapter(isRunning bool, cfg Config, snap []engine.SlotStats) s
 				}
 				switch {
 				case slot.Name == cfg.PrimaryAdapter || cfg.PrimaryAdapter == "" && slot.Name != cfg.SecondaryAdapter:
-					return slot.Name + " (Primary)"
+					return slot.Name, slot.Name + " (Primary)"
 				case slot.Name == cfg.SecondaryAdapter:
 					backup = slot.Name
 				case fallback == "":
@@ -591,14 +589,14 @@ func resolveActiveAdapter(isRunning bool, cfg Config, snap []engine.SlotStats) s
 				}
 			}
 			if backup != "" {
-				return backup + " (Backup Active)"
+				return backup, backup + " (Backup Active)"
 			}
 			if fallback != "" {
-				return fallback + " (Failover)"
+				return fallback, fallback + " (Failover)"
 			}
 		}
 	}
-	return "No healthy adapter"
+	return "", "No healthy adapter"
 }
 
 // GetStatus returns the current net-merge status and slot statistics without spawning processes on every poll.
@@ -651,7 +649,7 @@ func (c *Controller) GetStatus() (StatusInfo, error) {
 			info.Mode = "system-wide (Speed Mode)"
 		}
 		info.DefaultAdapter = "net-merge"
-		info.ActiveAdapter = resolveActiveAdapter(true, cfg, snap)
+		info.ActiveUplink, info.ActiveAdapter = resolveActiveAdapter(cfg, snap)
 		if c.balancer != nil {
 			info.V6State = c.balancer.V6State()
 		}
@@ -694,7 +692,7 @@ func (c *Controller) GetStatus() (StatusInfo, error) {
 		info.DefaultAdapter = "net-merge"
 		if info.RoutingMode == "backup" {
 			live := Config{RoutingMode: "backup", PrimaryAdapter: st.PrimaryAdapter, SecondaryAdapter: st.SecondaryAdapter, IPv6Mode: cfg.IPv6Mode}
-			info.ActiveAdapter = resolveActiveAdapter(true, live, info.NICs)
+			info.ActiveUplink, info.ActiveAdapter = resolveActiveAdapter(live, info.NICs)
 		} else {
 			info.ActiveAdapter = "net-merge"
 		}
@@ -727,7 +725,7 @@ func (c *Controller) SetSystemWide(on bool) error {
 	}
 
 	c.closePolicyServerLocked()
-	if err := c.config.live().validate(); err != nil {
+	if err := c.validateRoutingLocked(c.config, nil); err != nil {
 		return err
 	}
 	c.applySchedulerModeLocked()

@@ -72,7 +72,7 @@ func TestSettingsSyncAndModeConfirmation(t *testing.T) {
 	}
 	st.PrimaryAdapter, st.SecondaryAdapter, st.RoutingMode, st.NICs = primary, secondary, "backup", b.S.Snapshot()
 	state.Write(dir, st)
-	if info, _ := c.GetStatus(); info.ModeChangePending || info.RestartForMode || info.ActiveAdapter != primary+" (Primary)" {
+	if info, _ := c.GetStatus(); info.ModeChangePending || info.RestartForMode || info.ActiveUplink != primary || info.ActiveAdapter != primary+" (Primary)" {
 		t.Fatalf("ignored updated helper status: %+v", info)
 	}
 	st.Since = st.Since.Add(-time.Minute)
@@ -160,7 +160,7 @@ func TestBackupStatusMatchesSchedulerTiers(t *testing.T) {
 	slots := []engine.SlotStats{{Name: "phone", State: "checking", Present: true}, {Name: "wifi", State: "up", Present: true}}
 	check := func(want string) {
 		t.Helper()
-		if got := resolveActiveAdapter(true, cfg, slots); got != want {
+		if name, got := resolveActiveAdapter(cfg, slots); got != want || name != "" && !strings.HasPrefix(got, name+" (") {
 			t.Fatalf("active = %q, expected %q", got, want)
 		}
 	}

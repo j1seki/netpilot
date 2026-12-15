@@ -2,10 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   api,
   InterfaceInfo,
-  NetMergeStatus,
   ProcessInfo,
   RuleRecord,
 } from '../api/wails';
+import type { LiveViewProps } from '../api/telemetry';
 import { Sparkline } from '../components/Charts';
 import { ProcessIcon } from '../components/ProcessIcon';
 import { formatProcessRate, groupProcesses, type ProcessMetrics, type ProcessSort, type ProcessSortKey } from '../processes';
@@ -34,11 +34,6 @@ import {
 } from 'lucide-react';
 
 
-interface AdapterWithHistory extends InterfaceInfo {
-  rxHistory: number[];
-  txHistory: number[];
-}
-
 const processColumns: [ProcessSortKey, string][] = [
   ['name', 'Process'], ['pid', 'PID'], ['networkMbps', 'Network'], ['cpuPercent', 'CPU'], ['memoryBytes', 'RAM'],
 ];
@@ -59,9 +54,19 @@ function ProcessMetricCells({ process, grouped = false }: { process: ProcessMetr
   </>;
 }
 
-export const DashboardView = ({ active }: { active: boolean }) => {
-  const [interfaces, setInterfaces] = useState<AdapterWithHistory[]>([]);
-  const [nmStatus, setNmStatus] = useState<NetMergeStatus | null>(null);
+export const DashboardView = ({ active, telemetry }: LiveViewProps) => {
+  const { status: nmStatus, history } = telemetry;
+  const [wan, setWan] = useState(new Map<string, InterfaceInfo>());
+  const [showWan, setShowWan] = useState(false);
+  const interfaces = useMemo(() => telemetry.interfaces.map(link => {
+    const publicLink = showWan ? wan.get(link.name) : undefined;
+    const info = publicLink?.ip === link.ip ? publicLink : undefined;
+    return {
+      ...link, wanIp: info?.wanIp, wanPending: info?.wanPending,
+      isp: info?.isp, location: info?.location,
+      rxHistory: history.slice(-20).map(p => p.adapters[link.name]?.rx ?? 0),
+    };
+  }), [telemetry.interfaces, history, showWan, wan]);
   const [apps, setApps] = useState<ProcessInfo[]>([]);
   const [traffic, setTraffic] = useState<{ source?: ProcessInfo['networkSource']; detail: string } | null>(null);
   const refreshSequence = useRef({ started: 0, applied: 0 });
@@ -77,10 +82,6 @@ export const DashboardView = ({ active }: { active: boolean }) => {
   };
   const visibility = useAdapterVisibility(interfaces);
   const [errorMsg, setErrorMsg] = useState<string>('');
-  // WAN IPs are hidden by default so a screen share or screenshot cannot leak
-  // the user's public addresses by accident.
-  const [showWan, setShowWan] = useState<boolean>(false);
-
   const [ruleDraft, setRuleDraft] = useState<RuleDraft | null>(null);
   const [ruleError, setRuleError] = useState('');
 
@@ -89,11 +90,11 @@ export const DashboardView = ({ active }: { active: boolean }) => {
     // Load each section independently. A single failing endpoint (for example net-merge
     // status on a host where the daemon is not installed) must never blank out the
     // adapter and process tables the way a Promise.all rejection used to.
-    const [ifacesRes, appsRes, rulesRes, nmRes, trafficRes] = await Promise.allSettled([
-      api.getInterfaces(showWan),
+    const [ifacesRes, appsRes, rulesRes, trafficRes] = await Promise.allSettled([
+      showWan ? api.getInterfaces(true) : null,
       api.getApplications(),
       api.getRules(),
-      api.getNetMergeStatus(),
+
       api.getProcessTrafficStatus(),
     ]);
     if (request < refreshSequence.current.applied) return;
@@ -102,30 +103,9 @@ export const DashboardView = ({ active }: { active: boolean }) => {
     const problems: string[] = [];
 
     if (ifacesRes.status === 'fulfilled') {
-      const ifaces = ifacesRes.value;
-      setInterfaces(prev => {
-        const previous = new Map(prev.map(adapter => [adapter.name, adapter]));
-        return ifaces.map((cur) => {
-          const existing = previous.get(cur.name);
-          const rx = cur.rxMbps || 0;
-          const tx = cur.txMbps || 0;
-
-          const rxHist = existing
-            ? [...existing.rxHistory.slice(1), rx]
-            : [0, 0, 0, 0, 0, 0, 0, 0, rx];
-          const txHist = existing
-            ? [...existing.txHistory.slice(1), tx]
-            : [0, 0, 0, 0, 0, 0, 0, 0, tx];
-
-          return {
-            ...cur,
-            rxHistory: rxHist,
-            txHistory: txHist,
-          };
-        });
-      });
+      if (ifacesRes.value) setWan(new Map(ifacesRes.value.map(link => [link.name, link])));
     } else {
-      problems.push(`adapters: ${errorText(ifacesRes.reason)}`);
+      problems.push(`public addresses: ${errorText(ifacesRes.reason)}`);
     }
 
     if (appsRes.status === 'fulfilled') {
@@ -141,42 +121,32 @@ export const DashboardView = ({ active }: { active: boolean }) => {
       problems.push(`rules: ${errorText(rulesRes.reason)}`);
     }
 
-    if (nmRes.status === 'fulfilled') {
-      setNmStatus(nmRes.value);
-    } else {
-      problems.push(`net-merge: ${errorText(nmRes.reason)}`);
-    }
-
     setErrorMsg(problems.length > 0 ? `Some live data could not be loaded — ${problems.join('; ')}` : '');
   };
 
   useEffect(() => {
     if (!active) return;
-    loadData().catch((e) => console.error(e));
-    const interval = setInterval(() => loadData().catch((e) => console.error(e)), 2000);
-    return () => clearInterval(interval);
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      await loadData();
+      if (!disposed) timer = setTimeout(poll, 2000);
+    };
+    void poll();
+    return () => {
+      disposed = true;
+      refreshSequence.current.applied = ++refreshSequence.current.started;
+      clearTimeout(timer);
+    };
   }, [active, showWan]);
 
   const isMergeActive = nmStatus?.isRunning ?? false;
   const systemAppRules = nmStatus?.systemAppRules ?? false;
   const routingMode = nmStatus?.routingMode || nmStatus?.config?.routingMode || 'speed';
 
-  // Primary/secondary only mean something in Backup mode. In Speed mode the
-  // primary link is net-merge itself, and when NetPilot is off the OS owns the
-  // default route. Default to the OS default adapter, never array position.
   const osDefaultAdapter = interfaces.find(i => i.isDefault);
-  const eligibleAdapters = interfaces.filter(i => i.isUp && (i.eligible ?? !i.isVirtual));
-  const primaryAdapter =
-    nmStatus?.config?.primaryAdapter ||
-    osDefaultAdapter?.name ||
-    eligibleAdapters[0]?.name ||
-    interfaces[0]?.name ||
-    '';
-  const secondaryAdapter =
-    nmStatus?.config?.secondaryAdapter ||
-    eligibleAdapters.find(i => i.name !== primaryAdapter)?.name ||
-    interfaces.find(i => i.name !== primaryAdapter)?.name ||
-    '';
+  const primaryAdapter = nmStatus?.config.primaryAdapter;
+  const secondaryAdapter = nmStatus?.config.secondaryAdapter;
 
   const openModalForRule = (rule?: RuleRecord, appName?: string, appPath?: string) => {
     setRuleDraft({ rule, appName, appPath });
@@ -263,7 +233,7 @@ export const DashboardView = ({ active }: { active: boolean }) => {
           </button>
         </div>
       )}
-      {inspectedApp && <AppInspection process={inspectedApp} onClose={() => setInspectedApp(null)} />}
+      {active && inspectedApp && <AppInspection process={inspectedApp} onClose={() => setInspectedApp(null)} />}
       {/* Beszel-Style "All Systems / Network Adapters" Table Card */}
       <div className="card netpilot-enter" style={{ marginBottom: 0, padding: '0', overflow: 'hidden' }}>
         <div className="adapter-card-heading" style={{
@@ -329,11 +299,13 @@ export const DashboardView = ({ active }: { active: boolean }) => {
             {section.open && section.adapters.map((iface) => {
               const rx = iface.rxMbps || 0;
               const tx = iface.txMbps || 0;
-              const rxStr = rx >= 1 ? `${rx.toFixed(2)} Mbps` : `${(rx * 1000).toFixed(0)} Kbps`;
-              const txStr = tx >= 1 ? `${tx.toFixed(2)} Mbps` : `${(tx * 1000).toFixed(0)} Kbps`;
+              const rxStr = formatProcessRate(rx);
+              const txStr = formatProcessRate(tx);
 
-              const nmSlot = (nmStatus?.nics || []).find(s => s.Name === iface.name);
-              const weightPct = nmSlot ? Math.round((nmSlot.Weight || 1) * 100) : 100;
+              const nmSlot = nmStatus?.nics?.find(s => s.Present && s.Name === iface.name);
+              const weight = nmSlot?.Weight || nmSlot?.Weight6;
+              const health = nmSlot && (nmSlot.State === 'up' || (nmStatus?.config.ipv6Mode !== 'off' && nmSlot.State6 === 'up') ? 'Online'
+                : nmSlot.State === 'checking' || nmSlot.State6 === 'checking' ? 'Checking' : 'No internet');
               const rxCap = iface.rxLimitMbps || 100;
               const txCap = iface.txLimitMbps || 100;
               const rxBarPct = Math.min(100, Math.max(rx > 0 ? 4 : 0, (rx / rxCap) * 100));
@@ -344,9 +316,12 @@ export const DashboardView = ({ active }: { active: boolean }) => {
               if (!isMergeActive) {
                 roleLabel = iface.isDefault ? 'OS Default' : 'Standby';
                 roleColor = iface.isDefault ? 'var(--accent-primary)' : 'var(--text-muted)';
+              } else if (!nmSlot) {
+                roleLabel = iface.isDefault ? 'System route' : 'Outside pool';
+                roleColor = 'var(--text-secondary)';
               } else if (routingMode === 'backup') {
-                if (iface.name === nmStatus?.activeAdapter) {
-                  roleLabel = iface.name === primaryAdapter ? 'Primary Active' : 'Failover Active';
+                if (iface.name === nmStatus?.activeUplink) {
+                  roleLabel = iface.name === primaryAdapter || !primaryAdapter && iface.name !== secondaryAdapter ? 'Primary Active' : 'Failover Active';
                   roleColor = 'var(--accent-primary)';
                 } else if (iface.name === primaryAdapter) {
                   roleLabel = 'Primary Standby';
@@ -378,7 +353,7 @@ export const DashboardView = ({ active }: { active: boolean }) => {
                   {/* Adapter Name + Beszel Status Dot */}
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
-                      <span className={`beszel-dot ${iface.isUp ? 'online' : 'down'}`} />
+                      <span className={`beszel-dot ${!iface.isUp || health === 'No internet' ? 'down' : health === 'Checking' ? 'standby' : 'online'}`} />
                       <div>
                         <div style={{ fontWeight: 600, fontSize: '13px', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                           <span>{iface.displayName || iface.name}</span>
@@ -399,7 +374,7 @@ export const DashboardView = ({ active }: { active: boolean }) => {
                           )}
                         </div>
                         <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
-                          {iface.isUp ? 'Online' : 'Offline'}
+                          {iface.isUp ? (health || 'Connected') : 'Offline'}
                           {nmSlot ? ` · ${nmSlot.Active} flows` : ''}
                         </div>
                       </div>
@@ -436,16 +411,7 @@ export const DashboardView = ({ active }: { active: boolean }) => {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', maxWidth: '150px' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
                         <span style={{ color: roleColor, fontWeight: 600 }}>{roleLabel}</span>
-                        <span className="font-mono" style={{ color: 'var(--text-secondary)' }}>{weightPct}%</span>
-                      </div>
-                      <div className="beszel-meter">
-                        <div
-                          className="beszel-meter-fill"
-                          style={{
-                            width: `${Math.min(100, weightPct)}%`,
-                            backgroundColor: roleColor,
-                          }}
-                        />
+                        {routingMode === 'speed' && !!weight && <span className="font-mono" title="Relative scheduler weight" style={{ color: 'var(--text-secondary)' }}>{weight.toFixed(2)}×</span>}
                       </div>
                     </div>
                   </td>
@@ -695,7 +661,7 @@ export const DashboardView = ({ active }: { active: boolean }) => {
                       <tr className="process-group-row">
                         <td>
                           <div className="process-name">
-                            <ProcessIcon pid={first.pid} executable={first.executable} />
+                            <ProcessIcon iconHint={first.iconHint} pid={first.pid} executable={first.executable} />
                             <div className="process-identity">
                               <div className="process-name-text" title={group.name}>{group.name}</div>
                             </div>
@@ -718,7 +684,7 @@ export const DashboardView = ({ active }: { active: boolean }) => {
                         <tr key={app.pid} className={grouped ? 'process-child-row' : undefined}>
                           <td>
                             <div className="process-name">
-                              <ProcessIcon pid={app.pid} executable={app.executable} />
+                              <ProcessIcon iconHint={app.iconHint} pid={app.pid} executable={app.executable} />
                               <div className="process-identity">
                                 <div className="process-name-text" title={app.name}>{app.name}</div>
                                 {(app.socketCount ?? 0) > 0 && (
@@ -767,7 +733,7 @@ export const DashboardView = ({ active }: { active: boolean }) => {
         </section>
       </div>
 
-      {ruleDraft && <RuleEditor draft={ruleDraft} interfaces={interfaces} close={() => setRuleDraft(null)} saved={() => {
+      {active && ruleDraft && <RuleEditor draft={ruleDraft} interfaces={interfaces} close={() => setRuleDraft(null)} saved={() => {
         setRuleDraft(null);
         void loadData();
       }} />}

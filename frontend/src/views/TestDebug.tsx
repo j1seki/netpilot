@@ -1,8 +1,8 @@
+import type { LiveViewProps } from '../api/telemetry';
 import React, { useEffect, useState } from 'react';
 import {
   api,
   CapabilityReport,
-  InterfaceInfo,
   ScenarioResult,
   SuiteReport,
   LogEntry,
@@ -46,7 +46,7 @@ function ScenarioAssertions({ scenario }: { scenario: ScenarioResult }) {
   </details>;
 }
 
-export const TestDebug: React.FC = () => {
+export const TestDebug: React.FC<LiveViewProps> = ({ active, telemetry }) => {
   const [activeTab, setActiveTab] = useState<SubTab>('unified');
 
   // Subsystem states
@@ -59,7 +59,7 @@ export const TestDebug: React.FC = () => {
   const [unifiedReport, setUnifiedReport] = useState<UnifiedTestReport | null>(null);
   const [isRunningAll, setIsRunningAll] = useState(false);
   const [skipDisruptive, setSkipDisruptive] = useState(true);
-  const [tetherAdapters, setTetherAdapters] = useState<InterfaceInfo[]>([]);
+  const tetherAdapters = telemetry.interfaces.filter(iface => iface.isUp && !!iface.ip && (iface.eligible || !iface.isVirtual));
   const [tetherAdapter, setTetherAdapter] = useState('');
   const [runLabel, setRunLabel] = useState('');
   const [finishedLabel, setFinishedLabel] = useState('');
@@ -95,28 +95,27 @@ export const TestDebug: React.FC = () => {
     loadInitial().catch((e) => console.error(e));
   }, []);
 
-  const refreshTetherAdapters = async () => {
-    try {
-      const interfaces = await api.getInterfaces();
-      const available = interfaces.filter(iface => iface.isUp && !iface.isVirtual);
-      setTetherAdapters(available);
-      setTetherAdapter(prev => available.some(iface => iface.name === prev) ? prev : '');
-    } catch (err) {
-      setErrorMsg(`Could not refresh adapters: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
-  useEffect(() => { void refreshTetherAdapters(); }, []);
-
-  // Periodic log refresh
+  const refreshTetherAdapters = () => void telemetry.refresh();
+  const tetherConnected = tetherAdapters.some(iface => iface.name === tetherAdapter);
   useEffect(() => {
-    if (isLogPaused || activeTab !== 'logs') return;
-    const interval = setInterval(async () => {
-      const l = await api.queryLogs({ level: logLevel, searchText: logSearch });
-      setLogs(l);
-    }, 2500);
-    return () => clearInterval(interval);
-  }, [isLogPaused, logLevel, logSearch, activeTab]);
+    if (telemetry.data && !tetherConnected && !isRunningAll) setTetherAdapter('');
+  }, [tetherConnected, !!telemetry.data, isRunningAll]);
+
+  useEffect(() => {
+    if (!active || isLogPaused || activeTab !== 'logs') return;
+    let stopped = false;
+    const load = async () => {
+      try {
+        const entries = await api.queryLogs({ level: logLevel, searchText: logSearch });
+        if (!stopped) setLogs(entries);
+      } catch (err) {
+        if (!stopped) setErrorMsg(`Could not refresh logs. ${String(err)}`);
+      }
+      if (!stopped) timer = setTimeout(load, 2500);
+    };
+    let timer = setTimeout(load, 120);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [active, isLogPaused, logLevel, logSearch, activeTab]);
 
   // One-Click Run All Execution
   const handleRunAllUnified = async () => {
@@ -649,7 +648,7 @@ export const TestDebug: React.FC = () => {
                   <td style={{ fontWeight: 600 }}>{cap.name}</td>
                   <td>{cap.category}</td>
                   <td>
-                    <span className={`status-pill ${cap.status.includes('verified') ? 'pass' : cap.status.includes('blocked') ? 'blocked' : 'skipped'}`} style={{ fontSize: '10px' }}>
+                    <span className={`status-pill ${cap.status === 'Supported and verified' ? 'pass' : cap.status.includes('blocked') ? 'blocked' : 'skipped'}`} style={{ fontSize: '10px' }}>
                       {cap.status}
                     </span>
                   </td>

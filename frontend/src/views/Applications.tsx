@@ -101,7 +101,7 @@ export const Applications: React.FC = () => {
               <tr key={app.pid}>
                 <td>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <ProcessIcon pid={app.pid} executable={app.executable} />
+                    <ProcessIcon iconHint={app.iconHint} pid={app.pid} executable={app.executable} />
                     <div>
                       <div style={{ fontWeight: 600 }}>{app.name}</div>
                       <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>

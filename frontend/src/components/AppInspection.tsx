@@ -142,7 +142,7 @@ export function AppInspection({ process, onClose }: { process: ProcessInfo; onCl
   return (
     <dialog ref={dialog} className="app-inspection" aria-labelledby="app-inspection-title" onClose={onClose}>
       <header className="inspection-header">
-        <ProcessIcon pid={process.pid} executable={process.executable} />
+        <ProcessIcon iconHint={process.iconHint} pid={process.pid} executable={process.executable} />
         <div className="inspection-identity">
           <div className="inspection-title">
             <h2 id="app-inspection-title">{process.name}</h2>

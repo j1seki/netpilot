@@ -19,12 +19,14 @@ export function physicalLinks(links: InterfaceInfo[]) {
 function sample(payload: TelemetryPayload): TrafficSample {
   const adapters: Record<string, TrafficPoint> = Object.create(null);
   const host = { rx: 0, tx: 0 };
-  for (const link of physicalLinks(payload.interfaces)) {
+  for (const link of payload.interfaces) {
     const rx = link.rxMbps || 0;
     const tx = link.txMbps || 0;
     adapters[link.name] = { rx, tx };
-    host.rx += rx;
-    host.tx += tx;
+    if (!link.isVirtual || link.eligible) {
+      host.rx += rx;
+      host.tx += tx;
+    }
   }
   const routed = { rx: 0, tx: 0 };
   for (const slot of payload.netMerge.nics ?? []) {
@@ -100,3 +102,4 @@ export function useTelemetry() {
 }
 
 export type Telemetry = ReturnType<typeof useTelemetry>;
+export type LiveViewProps = { active: boolean; telemetry: Telemetry };

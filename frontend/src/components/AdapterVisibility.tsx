@@ -22,7 +22,7 @@ export function useAdapterVisibility<T extends InterfaceInfo>(adapters: T[]) {
   const byGroup: Record<Group, T[]> = { connected: [], virtual: [], inactive: [], hidden: [] };
   for (const adapter of adapters) {
     const group = prefs.hidden.includes(adapter.name) ? 'hidden'
-      : adapter.isDefault ? 'connected'
+      : adapter.isDefault || (adapter.isUp && adapter.eligible) ? 'connected'
       : adapter.isVirtual ? 'virtual' : adapter.isUp ? 'connected' : 'inactive';
     byGroup[group].push(adapter);
   }

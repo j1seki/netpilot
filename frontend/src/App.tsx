@@ -188,7 +188,7 @@ export const App: React.FC = () => {
       {view === 'simple' && <SimpleView telemetry={telemetry} openAdvanced={openAdvanced} />}
       {advancedMounted && <main ref={advancedContent} className="app-content" hidden={view !== 'advanced'}>
         {visitedTabs.dashboard && <div hidden={currentTab !== 'dashboard'}>
-          <DashboardView active={view === 'advanced' && currentTab === 'dashboard'} />
+          <DashboardView telemetry={telemetry} active={view === 'advanced' && currentTab === 'dashboard'} />
         </div>}
         {visitedTabs.netmerge && (
           <div hidden={currentTab !== 'netmerge'}>
@@ -197,32 +197,32 @@ export const App: React.FC = () => {
         )}
         {visitedTabs.connectivity && (
           <div hidden={currentTab !== 'connectivity'}>
-            <ConnectivityView active={view === 'advanced' && currentTab === 'connectivity'} initialTTL={openTTL} />
+            <ConnectivityView telemetry={telemetry} active={view === 'advanced' && currentTab === 'connectivity'} initialTTL={openTTL} />
           </div>
         )}
         {visitedTabs.rules && (
           <div hidden={currentTab !== 'rules'}>
-            <RoutingRules active={view === 'advanced' && currentTab === 'rules'} goToProcesses={() => switchTab('dashboard')} />
+            <RoutingRules telemetry={telemetry} active={view === 'advanced' && currentTab === 'rules'} goToProcesses={() => switchTab('dashboard')} />
           </div>
         )}
         {visitedTabs.usage && (
           <div hidden={currentTab !== 'usage'}>
-            <Analytics active={view === 'advanced' && currentTab === 'usage'} />
+            <Analytics telemetry={telemetry} active={view === 'advanced' && currentTab === 'usage'} />
           </div>
         )}
         {visitedTabs.tools && (
           <div hidden={currentTab !== 'tools'}>
-            <Tools />
+            <Tools telemetry={telemetry} active={view === 'advanced' && currentTab === 'tools'} />
           </div>
         )}
         {visitedTabs['test-suite'] && (
           <div hidden={currentTab !== 'test-suite'}>
-            <TestDebug />
+            <TestDebug telemetry={telemetry} active={view === 'advanced' && currentTab === 'test-suite'} />
           </div>
         )}
         {visitedTabs.settings && (
           <div hidden={currentTab !== 'settings'}>
-            <Settings />
+            <Settings telemetry={telemetry} active={view === 'advanced' && currentTab === 'settings'} />
           </div>
         )}
       </main>}

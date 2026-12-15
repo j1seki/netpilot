@@ -297,6 +297,7 @@ export interface NetMergeStatus {
   routingMode?: 'speed' | 'backup';
   defaultAdapter?: string;
   activeAdapter?: string;
+  activeUplink?: string;
   v6State: string;
   uptimeSec: number;
   autostart: boolean;

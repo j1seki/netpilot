@@ -37,7 +37,7 @@ export function Notifications() {
   };
 
   return <section className="card" style={{ marginBottom: 0 }} aria-labelledby="notifications-heading">
-    <div className="card-title"><Bell size={14} color="var(--text-warning)" /><span id="notifications-heading">Notifications</span></div>
+    <div className="card-title" style={{ justifyContent: 'flex-start', gap: 8 }}><Bell size={14} color="var(--text-warning)" /><span id="notifications-heading">Notifications</span></div>
     <p className="rule-editor-note">Enabled events appear in NetPilot. Desktop banners also depend on system permissions and Do Not Disturb.</p>
     <div className="notification-options">
       {topics.map(([key, label]) => <label key={key}>

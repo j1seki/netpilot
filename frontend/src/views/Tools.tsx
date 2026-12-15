@@ -1,9 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import type { LiveViewProps } from '../api/telemetry';
+import React, { useState } from 'react';
 import {
   api,
-  AdapterLabelRecord,
   DNSResult,
-  InterfaceInfo,
   PingResult,
   PortResult,
 } from '../api/wails';
@@ -28,9 +27,9 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export const Tools: React.FC = () => {
-  const [interfaces, setInterfaces] = useState<InterfaceInfo[]>([]);
-  const [labels, setLabels] = useState<Record<string, string>>({});
+export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
+  const { interfaces, refresh } = telemetry;
+  const [labelBusy, setLabelBusy] = useState('');
   const [labelDraft, setLabelDraft] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -62,30 +61,6 @@ export const Tools: React.FC = () => {
     setSuccessMsg(msg);
     setTimeout(() => setSuccessMsg(''), 4000);
   };
-
-  const load = async () => {
-    const [ifacesRes, labelsRes] = await Promise.allSettled([
-      api.getInterfaces(),
-      api.getAdapterLabels(),
-    ]);
-    const problems: string[] = [];
-    if (ifacesRes.status === 'fulfilled') setInterfaces(ifacesRes.value);
-    else problems.push(`adapters: ${errorText(ifacesRes.reason)}`);
-
-    if (labelsRes.status === 'fulfilled') {
-      const map: Record<string, string> = {};
-      for (const l of labelsRes.value as AdapterLabelRecord[]) map[l.interfaceName] = l.label;
-      setLabels(map);
-      setLabelDraft(map);
-    } else {
-      problems.push(`labels: ${errorText(labelsRes.reason)}`);
-    }
-    setErrorMsg(problems.length ? problems.join('; ') : '');
-  };
-
-  useEffect(() => {
-    load().catch(e => console.error(e));
-  }, []);
 
   const runPing = async () => {
     setPingBusy(true);
@@ -135,34 +110,24 @@ export const Tools: React.FC = () => {
     }
   };
 
-  const saveLabel = async (name: string) => {
+  const saveLabel = async (name: string, clear = false) => {
+    if (labelBusy || (!clear && labelDraft[name] == null)) return;
+    setLabelBusy(name);
     try {
-      const value = (labelDraft[name] || '').trim();
-      await api.saveAdapterLabel(name, value);
-      setLabels(prev => {
-        const next = { ...prev };
-        if (value) next[name] = value;
-        else delete next[name];
-        return next;
-      });
-      flash(value ? `Renamed ${name} to "${value}"` : `Cleared friendly name for ${name}`);
-    } catch (err) {
-      setErrorMsg(`Could not save adapter name: ${errorText(err)}`);
-    }
-  };
-
-  const clearLabel = async (name: string) => {
-    try {
-      await api.deleteAdapterLabel(name);
-      setLabels(prev => {
+      const value = clear ? '' : labelDraft[name].trim();
+      if (value) await api.saveAdapterLabel(name, value);
+      else await api.deleteAdapterLabel(name);
+      await refresh();
+      setLabelDraft(prev => {
         const next = { ...prev };
         delete next[name];
         return next;
       });
-      setLabelDraft(prev => ({ ...prev, [name]: '' }));
-      flash(`Cleared friendly name for ${name}`);
+      flash(value ? `Renamed ${name} to "${value}"` : `Cleared friendly name for ${name}`);
     } catch (err) {
-      setErrorMsg(`Could not clear adapter name: ${errorText(err)}`);
+      setErrorMsg(`Could not save adapter name. ${errorText(err)}`);
+    } finally {
+      setLabelBusy('');
     }
   };
 
@@ -447,7 +412,7 @@ export const Tools: React.FC = () => {
             <Wifi size={14} color="var(--text-success)" />
             <span>Adapter Friendly Names ({interfaces.length})</span>
           </div>
-          <button className="btn btn-secondary btn-sm" onClick={() => load().catch(e => console.error(e))}>
+          <button className="btn btn-secondary btn-sm" onClick={() => void refresh()}>
             <Search size={12} />
             <span>Refresh</span>
           </button>
@@ -481,7 +446,7 @@ export const Tools: React.FC = () => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <span className={`beszel-dot ${iface.isUp ? 'online' : 'down'}`} />
                       <div>
-                        <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{labels[iface.name] || iface.name}</div>
+                        <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{iface.displayName || iface.name}</div>
                         <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
                           {iface.ip || 'Unassigned'}{iface.isDefault ? ' · OS default' : ''}
                         </div>
@@ -492,7 +457,9 @@ export const Tools: React.FC = () => {
                   <td>
                     <input
                       type="text"
-                      value={labelDraft[iface.name] ?? ''}
+                      aria-label={`Friendly name for ${iface.name}`}
+                      disabled={labelBusy === iface.name}
+                      value={labelDraft[iface.name] ?? iface.label ?? ''}
                       onChange={e => setLabelDraft(prev => ({ ...prev, [iface.name]: e.target.value }))}
                       placeholder="Optional friendly name"
                       style={{ width: '100%', minWidth: '140px' }}
@@ -504,15 +471,18 @@ export const Tools: React.FC = () => {
                       <button
                         className="btn btn-primary btn-sm"
                         onClick={() => saveLabel(iface.name)}
+                        aria-label={`Save friendly name for ${iface.name}`}
+                        disabled={!!labelBusy || labelDraft[iface.name] == null}
                         title="Save friendly name"
                       >
                         <Save size={12} />
                       </button>
                       <button
                         className="btn btn-secondary btn-sm"
-                        onClick={() => clearLabel(iface.name)}
+                        onClick={() => saveLabel(iface.name, true)}
                         title="Clear friendly name"
-                        disabled={!labels[iface.name]}
+                        aria-label={`Clear friendly name for ${iface.name}`}
+                        disabled={!!labelBusy || !iface.label}
                       >
                         <Trash2 size={12} />
                       </button>

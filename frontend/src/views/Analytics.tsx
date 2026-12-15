@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
+import { physicalLinks, type LiveViewProps } from '../api/telemetry';
 import { socketShares } from '../processes';
 import {
   api,
-  InterfaceInfo,
   ProcessInfo,
   MonthlySummary,
-  NetMergeStatus,
   UsageHistoryResponse,
   UsagePeriod,
 } from '../api/wails';
@@ -48,12 +47,11 @@ function readUnit<T extends string>(key: string, units: readonly T[], fallback: 
   }
 }
 
-export const Analytics = ({ active }: { active: boolean }) => {
-  const [interfaces, setInterfaces] = useState<InterfaceInfo[]>([]);
+export const Analytics = ({ active, telemetry }: LiveViewProps) => {
+  const { interfaces, status: nmStatus } = telemetry;
   const [apps, setApps] = useState<ProcessInfo[]>([]);
   const [usage, setUsage] = useState<UsageHistoryResponse>(emptyUsage('month'));
   const [monthlySummaries, setMonthlySummaries] = useState<MonthlySummary[]>([]);
-  const [nmStatus, setNmStatus] = useState<NetMergeStatus | null>(null);
   const [period, setPeriod] = useState<UsagePeriod>('month');
   const [notice, setNotice] = useState('');
   const [revision, refresh] = useState(0);
@@ -82,20 +80,15 @@ export const Analytics = ({ active }: { active: boolean }) => {
     const loadData = async () => {
       if (loading) return;
       loading = true;
-      const [ifacesRes, appsRes, usageRes, monthlyRes, nmRes] = await Promise.allSettled([
-        api.getInterfaces(),
+      const [appsRes, usageRes, monthlyRes] = await Promise.allSettled([
         api.getApplications(),
         api.getUsageHistory(period),
         api.getMonthlyHistory('all'),
-        api.getNetMergeStatus(),
       ]);
 
       loading = false;
       if (cancelled) return;
       const problems: string[] = [];
-
-      if (ifacesRes.status === 'fulfilled') setInterfaces(ifacesRes.value);
-      else problems.push(`adapters: ${String(ifacesRes.reason)}`);
 
       if (appsRes.status === 'fulfilled') setApps(appsRes.value);
       else problems.push(`processes: ${String(appsRes.reason)}`);
@@ -105,9 +98,6 @@ export const Analytics = ({ active }: { active: boolean }) => {
 
       if (monthlyRes.status === 'fulfilled') setMonthlySummaries(monthlyRes.value.summaries || []);
       else problems.push(`monthly chart: ${String(monthlyRes.reason)}`);
-
-      if (nmRes.status === 'fulfilled') setNmStatus(nmRes.value);
-      else problems.push(`net-merge: ${String(nmRes.reason)}`);
 
       setErrorMsg(problems.length > 0 ? `Some analytics data could not be loaded — ${problems.join('; ')}` : '');
     };
@@ -122,7 +112,7 @@ export const Analytics = ({ active }: { active: boolean }) => {
 
   const isMergeRunning = nmStatus?.isRunning ?? false;
   const defaultAdapter = interfaces.find(i => i.isDefault);
-  const busiestAdapter = [...interfaces].sort(
+  const busiestAdapter = physicalLinks(interfaces).sort(
     (a, b) => (b.rxMbps + b.txMbps) - (a.rxMbps + a.txMbps)
   )[0];
   const slots = nmStatus?.nics ?? [];

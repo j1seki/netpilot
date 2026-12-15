@@ -1,9 +1,9 @@
+import type { LiveViewProps } from '../api/telemetry';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   api,
   BrandingInfo,
   ConfigBundle,
-  ExecutionModeState,
   CapabilityReport,
   NetMergeBinaryInfo,
   NetMergeEngineSource,
@@ -25,9 +25,10 @@ import {
   HardDrive,
 } from 'lucide-react';
 
-export const Settings: React.FC = () => {
+export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
   const [branding, setBranding] = useState<BrandingInfo | null>(null);
-  const [modeState, setModeState] = useState<ExecutionModeState | null>(null);
+  const modeState = telemetry.data?.mode;
+  const [changingMode, setChangingMode] = useState(false);
   const [capReport, setCapReport] = useState<CapabilityReport | null>(null);
   const [binInfo, setBinInfo] = useState<NetMergeBinaryInfo | null>(null);
   const [engineSource, setEngineSource] = useState<NetMergeEngineSource>('builtin');
@@ -45,15 +46,13 @@ export const Settings: React.FC = () => {
 
   const loadAll = async () => {
     try {
-      const [b, m, c, bin, ca] = await Promise.all([
+      const [b, c, bin, ca] = await Promise.all([
         api.getBranding(),
-        api.getExecutionMode(),
         api.getCapabilities(),
         api.getNetMergeBinaryInfo(),
         api.getCloseAction(),
       ]);
       setBranding(b);
-      setModeState(m);
       setCapReport(c);
       setBinInfo(bin);
       setEngineSource(bin.engineSource || 'builtin');
@@ -100,6 +99,7 @@ export const Settings: React.FC = () => {
         ? await api.installNetMergeRelease(releaseTag)
         : await api.setNetMergeEngineSource(engineSource, engineSource === 'external' ? customPath.trim() : '');
       setBinInfo(updated);
+      await telemetry.refresh();
       flashSuccess(`${updated.version} selected for the next start.`);
     } catch (err: any) {
       setErrorMsg(err.message || 'Could not change the selected engine.');
@@ -126,11 +126,14 @@ export const Settings: React.FC = () => {
   const handleModeSwitch = async (target: 'LIVE' | 'DRY_RUN') => {
     setErrorMsg('');
     try {
-      const st = await api.setExecutionMode(target, true);
-      setModeState(st);
+      setChangingMode(true);
+      await api.setExecutionMode(target, true);
+      await telemetry.refresh();
       flashSuccess(`Execution mode switched to ${target}.`);
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to switch mode');
+    } finally {
+      setChangingMode(false);
     }
   };
 
@@ -190,7 +193,7 @@ export const Settings: React.FC = () => {
     try {
       const result = await api.importConfigBundle(pendingImport);
       setPendingImport(null);
-      await loadAll();
+      await Promise.all([loadAll(), telemetry.refresh()]);
       flashSuccess(
         `Restored ${result.rulesImported} rules, ${result.speedLimitsImported} speed caps, ${result.adapterCapsImported} adapter quotas, ${result.labelsImported} labels` +
         (result.netMergeImported ? ' and net-merge settings.' : '.')
@@ -244,7 +247,7 @@ export const Settings: React.FC = () => {
       )}
 
       {/* Automatic Updates: stable vs beta channel, checksum-verified install */}
-      <UpdatePanel />
+      <UpdatePanel active={active} />
       <Notifications />
 
       {/* Window & System Tray Behavior Settings */}
@@ -424,18 +427,17 @@ export const Settings: React.FC = () => {
       </div>
 
       {/* Windows Console & Execution Mode */}
-      <div className="grid-2" style={{ gap: '14px' }}>
-        <div className="card" style={{ marginBottom: 0 }}>
+      <div className={capReport?.environment.runtimeOs === 'windows' ? 'grid-2' : ''} style={{ gap: '14px' }}>
+        {capReport?.environment.runtimeOs === 'windows' && <div className="card" style={{ marginBottom: 0 }}>
           <div className="card-title">
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Terminal size={15} color="var(--accent-warning)" />
               <span>Console & Silent Subprocess Control</span>
             </div>
-            <span className="status-pill pass">CREATE_NO_WINDOW ACTIVE</span>
           </div>
 
           <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginBottom: '12px' }}>
-            All background probes, PowerShell/netsh commands, and <code>net-merge</code> child processes run silently with <code>CREATE_NO_WINDOW</code> so CMD windows never pop up on Windows.
+            Show the NetPilot console for troubleshooting. Background probes run in hidden windows.
           </p>
 
           <label
@@ -454,9 +456,9 @@ export const Settings: React.FC = () => {
               checked={showConsole}
               onChange={e => handleToggleConsole(e.target.checked)}
             />
-            <span>Show Debug Console Window (Windows Only)</span>
+            <span>Show debug console</span>
           </label>
-        </div>
+        </div>}
 
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="card-title">
@@ -475,7 +477,9 @@ export const Settings: React.FC = () => {
               <button
                 key={m}
                 className={`btn btn-sm ${modeState?.currentMode === m ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => handleModeSwitch(m)}
+                disabled={changingMode || !modeState}
+                aria-pressed={modeState?.currentMode === m}
+                onClick={() => { if (modeState?.currentMode !== m) void handleModeSwitch(m); }}
               >
                 {m === 'LIVE' ? 'Live Mode (Default)' : 'Dry-Run Inspection'}
               </button>

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  api, type ConnectionProfile, type HotspotStatus, type InterfaceInfo,
-  type MobileTunnelSettings, type NetMergeStatus,
+  api, type ConnectionProfile, type HotspotStatus,
+  type MobileTunnelSettings,
 } from '../api/wails';
+import type { LiveViewProps } from '../api/telemetry';
 import { SpeedTest } from '../components/SpeedTest';
 import { TTLView } from './TTLView';
 import { RefreshCw, RotateCcw, Save, Smartphone, Trash2 } from 'lucide-react';
@@ -52,16 +53,17 @@ function SettingRow({ label, current, description, children }: { label: string; 
   </div>;
 }
 
-export function ConnectivityView({ active, initialTTL = false }: { active: boolean; initialTTL?: boolean }) {
+export function ConnectivityView({ active, telemetry, initialTTL = false }: LiveViewProps & { initialTTL?: boolean }) {
   const [ttlVisited, setTTLVisited] = useState(initialTTL);
   const [hotspot, setHotspot] = useState<HotspotStatus | null>(null);
-  const [status, setStatus] = useState<NetMergeStatus | null>(null);
-  const [interfaces, setInterfaces] = useState<InterfaceInfo[]>([]);
+  const { status, interfaces } = telemetry;
   const [profiles, setProfiles] = useState<ConnectionProfile[]>([]);
   const [draft, setDraft] = useState<{ base: MobileDraft; values: MobileDraft; name: string } | null>(null);
   const [profileId, setProfileId] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [loadError, setLoadError] = useState('');
+  const [profileError, setProfileError] = useState('');
+  const [hotspotError, setHotspotError] = useState('');
+  const loadError = hotspotError || telemetry.error;
   const [feedbackArea, setFeedbackArea] = useState<'mobile' | 'profiles'>('mobile');
   const settingsRef = useRef<HTMLElement>(null);
   const [profileName, setProfileName] = useState('');
@@ -72,17 +74,15 @@ export function ConnectivityView({ active, initialTTL = false }: { active: boole
 
   const load = async () => {
     const version = ++request.current;
-    const [hs, st, ps, links] = await Promise.allSettled([
-      api.getHotspotStatus(), api.getNetMergeStatus(), api.getProfiles(), api.getInterfaces(),
-    ] as const);
+    const [hs, ps] = await Promise.allSettled([api.getHotspotStatus(), api.getProfiles()]);
     if (version !== request.current) return;
     if (hs.status === 'fulfilled') setHotspot(hs.value);
-    if (st.status === 'fulfilled') setStatus(st.value);
     if (ps.status === 'fulfilled') setProfiles(ps.value);
-    if (links.status === 'fulfilled') setInterfaces(links.value);
-    const failure = [hs, st, ps, links].find(result => result.status === 'rejected');
-    setLoadError(failure?.status === 'rejected' ? String(failure.reason?.message || 'Could not refresh Mobile settings.') : '');
+    setHotspotError(hs.status === 'rejected' ? String(hs.reason) : '');
+    setProfileError(ps.status === 'rejected' ? String(ps.reason) : '');
   };
+
+  const refresh = async () => { await Promise.all([load(), telemetry.refresh()]); };
 
   useEffect(() => {
     if (!active) return;
@@ -92,7 +92,8 @@ export function ConnectivityView({ active, initialTTL = false }: { active: boole
   }, [active]);
 
   const config = status?.config;
-  const saved = config && hotspot ? makeDraft(config, hotspot.status.adapters?.[0], hotspot.status.autoApply, hotspot.status.profile) : null;
+  const applied = telemetry.data?.hotspot ?? hotspot?.status;
+  const saved = config && applied ? makeDraft(config, applied.adapters?.[0], applied.autoApply, applied.profile) : null;
   const desired = draft?.values ?? saved;
   const stale = !!draft && JSON.stringify(draft.base) !== JSON.stringify(saved);
   const selected = profiles.find(profile => profile.id === profileId);
@@ -126,10 +127,10 @@ export function ConnectivityView({ active, initialTTL = false }: { active: boole
     setNotice('');
     try {
       setNotice(await operation());
-      await load();
+      await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-      await load();
+      await refresh();
     } finally {
       setBusy(false);
     }
@@ -141,12 +142,12 @@ export function ConnectivityView({ active, initialTTL = false }: { active: boole
         <h1><Smartphone size={16} color="var(--accent-primary)" /> Mobile &amp; Connectivity</h1>
         <p>Identify the PC link connected to your phone and tune how the NetPilot tunnel handles that connection.</p>
       </div>
-      <button className="btn btn-secondary btn-sm" type="button" disabled={busy} onClick={() => { setError(''); void load(); }}>
+      <button className="btn btn-secondary btn-sm" type="button" disabled={busy} onClick={() => { setError(''); void refresh(); }}>
         <RefreshCw size={12} /> Refresh
       </button>
     </header>
 
-    {loadError && <p className="mobile-message mobile-error" role="alert">{loadError}</p>}
+    {hotspotError && <p className="mobile-message mobile-error" role="alert">{hotspotError}</p>}
 
     <section ref={settingsRef} className="card mobile-settings" aria-labelledby="mobile-settings-heading">
       <div className="card-title">
@@ -229,7 +230,7 @@ export function ConnectivityView({ active, initialTTL = false }: { active: boole
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDraft({ ...draft, base: saved })}>Keep my draft</button>
             </div>}
             {!selectedConnected && <p className="mobile-warning">The saved adapter is disconnected. Select a connected adapter or clear the selection.</p>}
-            {desired.autoApply && (hotspot.status.enabled || desired.adapter || draft && JSON.stringify(tunnelSettings(desired)) !== JSON.stringify(tunnelSettings(saved))) &&
+            {desired.autoApply && (applied?.enabled || desired.adapter || draft && JSON.stringify(tunnelSettings(desired)) !== JSON.stringify(tunnelSettings(saved))) &&
               <p className="mobile-warning">Auto-apply pauses while Mobile settings are active. Restore previous settings before enabling it on its own.</p>}
             <div className="mobile-actions mobile-settings-actions">
               <button className="btn btn-emerald btn-sm" type="submit" disabled={!draft || !valid || stale || !!loadError}><Save size={13} /> Apply changes</button>
@@ -237,7 +238,7 @@ export function ConnectivityView({ active, initialTTL = false }: { active: boole
               <button className="btn btn-secondary btn-sm" type="button" onClick={() => {
                 loadDraft(makeDraft(hotspot.defaults, desired.adapter, false, 'hotspot-bypass'), 'Tunnel defaults');
               }}>Load defaults</button>
-              <button className="btn btn-secondary btn-sm" type="button" disabled={!hotspot.status.enabled || !!draft || !!loadError}
+              <button className="btn btn-secondary btn-sm" type="button" disabled={!applied?.enabled || !!draft || !!loadError}
                 onClick={() => void change(async () => { const result = await api.revertHotspot(); clearDraft(); return result.note || 'Previous settings restored.'; })}>
                 <RotateCcw size={12} /> Restore previous
               </button>
@@ -262,10 +263,11 @@ export function ConnectivityView({ active, initialTTL = false }: { active: boole
 
     {config && desired && <details className="card mobile-details">
       <summary>Connection profiles</summary>
+      {profileError && <p className="mobile-message mobile-error" role="alert">{profileError}</p>}
       <p className="rule-editor-note">Save the desired tunnel values together with the current routing mode, adapter order and automatic weighting.</p>
       <form className="mobile-save-profile" onSubmit={event => {
         event.preventDefault();
-        if (!valid || !profileName.trim() || busy || loadError) return;
+        if (!valid || !profileName.trim() || busy || loadError || profileError) return;
         void change(async () => {
           const created = await api.saveProfile({ id: '', name: profileName.trim(), netMerge: { ...config, ...tunnelSettings(desired) } });
           setProfileId(created.id);
@@ -275,7 +277,7 @@ export function ConnectivityView({ active, initialTTL = false }: { active: boole
         }, 'profiles');
       }}>
         <label>Save desired values as a profile<input value={profileName} disabled={busy} maxLength={120} onChange={event => setProfileName(event.target.value)} placeholder="Profile name" /></label>
-        <button type="submit" className="btn btn-secondary btn-sm" disabled={busy || !valid || !!loadError || !profileName.trim()}><Save size={12} /> Save profile</button>
+        <button type="submit" className="btn btn-secondary btn-sm" disabled={busy || !valid || !!loadError || !!profileError || !profileName.trim()}><Save size={12} /> Save profile</button>
       </form>
       <div className="mobile-saved-profiles">
         <label>Review a profile
@@ -289,7 +291,7 @@ export function ConnectivityView({ active, initialTTL = false }: { active: boole
             {profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name}{profile.builtin && ' · built-in'}</option>)}
           </select>
         </label>
-        {preview && selected && <>
+        {preview && selected && !profileError && <>
           {selected.description && <p>{selected.description}</p>}
           <div className="profile-preview">
             <span>{preview.routingMode === 'backup' ? 'Backup' : 'Speed'} · {schedulingLabel(preview.scheduling || '')} · Automatic weighting {preview.autoWeight ? 'on' : 'off'}</span>

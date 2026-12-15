@@ -31,7 +31,7 @@ const fmtDate = (value?: string | null) => {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 };
 
-export const UpdatePanel: React.FC = () => {
+export const UpdatePanel: React.FC<{ active: boolean }> = ({ active }) => {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
@@ -47,10 +47,11 @@ export const UpdatePanel: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    load().catch(e => console.error(e));
-  }, [load]);
+    if (active) void load();
+  }, [active, load]);
 
   useEffect(() => {
+    if (!active) return;
     // `installing` covers the long install request: the backend reports
     // download/install progress while that fetch is still open, so poll until
     // it returns instead of only waiting for a state change. Outside an active
@@ -61,7 +62,7 @@ export const UpdatePanel: React.FC = () => {
       load().catch(() => {});
     }, busy ? 1000 : 30000);
     return () => clearInterval(id);
-  }, [installing, status?.state, load]);
+  }, [active, installing, status?.state, load]);
 
   const check = async () => {
     setChecking(true);

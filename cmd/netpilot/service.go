@@ -2382,7 +2382,8 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		pid, _ := strconv.Atoi(r.URL.Query().Get("pid"))
 		icon := s.appManager.Icon(pid, r.URL.Query().Get("executable"))
 		if len(icon) == 0 {
-			w.WriteHeader(http.StatusNotFound)
+			// Command-line processes commonly have no native icon.
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		w.Header().Set("Content-Type", "image/png")

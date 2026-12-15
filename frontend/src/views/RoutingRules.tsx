@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { api, RuleRecord, InterfaceInfo, NetMergeStatus } from '../api/wails';
+import type { LiveViewProps } from '../api/telemetry';
+import React, { useEffect, useRef, useState } from 'react';
+import { api, RuleRecord } from '../api/wails';
 import { ExecutablePath } from '../components/ExecutablePath';
 import { RuleEditor, type RuleDraft } from '../components/RuleEditor';
 import {
@@ -62,42 +63,46 @@ const EXAMPLE_RULES: ExampleRule[] = [
   },
 ];
 
-export const RoutingRules: React.FC<{ active: boolean; goToProcesses: () => void }> = ({ active, goToProcesses }) => {
+export const RoutingRules: React.FC<LiveViewProps & { goToProcesses: () => void }> = ({ active, telemetry, goToProcesses }) => {
   const [rules, setRules] = useState<RuleRecord[]>([]);
-  const [interfaces, setInterfaces] = useState<InterfaceInfo[]>([]);
+  const { interfaces, status } = telemetry;
   const [draft, setDraft] = useState<RuleDraft | null>(null);
   const [notice, setNotice] = useState('');
-  const [status, setStatus] = useState<NetMergeStatus | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const version = useRef(0);
 
   const loadData = async () => {
-    const [rList, ifaces, merge] = await Promise.allSettled([
-      api.getRules(),
-      api.getInterfaces(),
-      api.getNetMergeStatus(),
-    ]);
-    if (rList.status === 'fulfilled') setRules(rList.value);
-    if (ifaces.status === 'fulfilled') setInterfaces(ifaces.value);
-    if (merge.status === 'fulfilled') setStatus(merge.value);
+    const request = ++version.current;
+    try {
+      const list = await api.getRules();
+      if (request === version.current) {
+        setRules(list);
+        setLoadError('');
+      }
+    } catch (err) {
+      if (request === version.current) setLoadError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   useEffect(() => {
     if (!active) return;
     void loadData();
     const interval = setInterval(loadData, 5000);
-    return () => clearInterval(interval);
+    return () => { version.current++; clearInterval(interval); };
   }, [active]);
 
-  const flashNotice = (msg: string) => {
-    setNotice(msg);
-    setTimeout(() => setNotice(''), 5000);
-  };
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const handleToggle = async (r: RuleRecord) => {
     try {
       await api.saveRule({ ...r, enabled: !r.enabled });
       await loadData();
     } catch (err: any) {
-      flashNotice(`Could not update policy: ${err?.message || String(err)}`);
+      setNotice(`Could not update policy: ${err?.message || String(err)}`);
     }
   };
 
@@ -106,13 +111,14 @@ export const RoutingRules: React.FC<{ active: boolean; goToProcesses: () => void
       await api.deleteRule(id);
       await loadData();
     } catch (err: any) {
-      flashNotice(`Could not delete policy: ${err?.message || String(err)}`);
+      setNotice(`Could not delete policy: ${err?.message || String(err)}`);
     }
   };
 
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+      {loadError && <p role="alert" className="mobile-message mobile-error">{loadError}</p>}
       {notice && (
         <div style={{
           padding: '9px 12px',
@@ -340,9 +346,9 @@ export const RoutingRules: React.FC<{ active: boolean; goToProcesses: () => void
         </div>
       </div>
 
-      {draft && <RuleEditor draft={draft} interfaces={interfaces} close={() => setDraft(null)} saved={() => {
+      {active && draft && <RuleEditor draft={draft} interfaces={interfaces} close={() => setDraft(null)} saved={() => {
         setDraft(null);
-        flashNotice('Routing policy saved.');
+        setNotice('Routing policy saved.');
         void loadData();
       }} />}
     </div>
