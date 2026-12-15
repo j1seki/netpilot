@@ -169,18 +169,18 @@ func (s *NetPilotService) inspectProcess(ctx context.Context, p apps.ProcessInfo
 		}
 	}
 	seen := make(map[string]bool)
-	addDNS := func(destination string) {
+	addDNS := func(destination string, redirected bool) {
 		_, port, err := net.SplitHostPort(destination)
-		if err == nil && port == "53" && !seen[destination] {
+		if err == nil && (port == "53" || redirected) && !seen[destination] {
 			seen[destination] = true
 			snapshot.DNSEndpoints = append(snapshot.DNSEndpoints, destination)
 		}
 	}
 	for _, socket := range snapshot.Sockets {
-		addDNS(socket.Remote)
+		addDNS(socket.Remote, false)
 	}
 	for _, request := range snapshot.Activity {
-		addDNS(request.Destination)
+		addDNS(request.Destination, request.DNS)
 	}
 	return snapshot
 }

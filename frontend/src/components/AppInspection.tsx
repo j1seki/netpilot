@@ -240,7 +240,7 @@ export function AppInspection({ process, onClose }: { process: ProcessInfo; onCl
             <aside className="inspection-dns" aria-labelledby="inspection-dns-title">
               <h3 id="inspection-dns-title"><Network size={15} aria-hidden="true" /> DNS</h3>
               <dl>
-                <div><dt>Observed port 53</dt><dd><AddressList values={snapshot.dnsEndpoints} empty="None observed" /></dd></div>
+                <div><dt>Observed DNS servers</dt><dd><AddressList values={snapshot.dnsEndpoints} empty="None observed" /></dd></div>
                 <div><dt>System resolvers</dt><dd><AddressList values={snapshot.systemResolvers} empty="Unavailable" /></dd></div>
                 {snapshot.savedRuleDns && <div>
                   <dt>Previewed rule DNS</dt>

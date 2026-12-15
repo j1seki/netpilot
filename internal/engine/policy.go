@@ -200,7 +200,7 @@ func (b *Balancer) DialPinnedFor(ctx context.Context, host string, port int, pol
 		return nil, &dialError{rep: repFailure, err: errNotTCP}
 	}
 	traffic, endTraffic := b.trackProcess(policy.PID)
-	b.recordProcessTCP(policy.PID, host, port, sl.Name, policy.RuleID)
+	b.recordProcessTCP(policy, host, port, sl.Name)
 	meter, limiter := b.meterFor(policy)
 	return &slotConn{
 		TCPConn:    tcp,

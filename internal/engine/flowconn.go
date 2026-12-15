@@ -239,7 +239,7 @@ func (c *slotPacketConn) WriteTo(p []byte, a net.Addr) (int, error) {
 	c.meter.add(false, n)
 	c.traffic.add(n)
 	if n > 0 {
-		c.balancer.recordProcessUDP(c.policy.PID, target, c.sl.Name, c.policy.RuleID, p[:n])
+		c.balancer.recordProcessUDP(c.policy.PID, target, c.sl.Name, c.policy.RuleID, p[:n], c.dnsUpstream.IsValid())
 		if c.udp != nil {
 			c.udp.record(n, a, c.balancer.S.now())
 		}

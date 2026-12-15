@@ -17,6 +17,7 @@ type ProcessActivity struct {
 	Destination string    `json:"destination"`
 	Adapter     string    `json:"adapter"`
 	RuleID      string    `json:"ruleId,omitempty"`
+	DNS         bool      `json:"dns,omitempty"`
 	DNSQuestion string    `json:"dnsQuestion,omitempty"`
 }
 
@@ -47,20 +48,28 @@ func (b *Balancer) InspectProcess(pid int) []ProcessActivity {
 	return out
 }
 
-func (b *Balancer) recordProcessTCP(pid int, host string, port int, adapter, ruleID string) {
-	if pid > 0 && b.inspectedPID.Load() == int64(pid) {
-		b.recordActivity(pid, ProcessActivity{
-			Protocol: "TCP", Destination: net.JoinHostPort(host, strconv.Itoa(port)), Adapter: adapter, RuleID: ruleID,
-		})
+func (b *Balancer) recordProcessTCP(policy FlowPolicy, host string, port int, adapter string) {
+	if policy.PID <= 0 || b.inspectedPID.Load() != int64(policy.PID) {
+		return
 	}
+	entry := ProcessActivity{
+		Protocol: "TCP", Destination: net.JoinHostPort(host, strconv.Itoa(port)), Adapter: adapter, RuleID: policy.RuleID, DNS: port == 53,
+	}
+	if entry.DNS && policy.CustomDNS != "" {
+		if server, err := ParseDNSAddress(policy.CustomDNS); err == nil {
+			entry.Destination = server.String()
+		}
+	}
+	b.recordActivity(policy.PID, entry)
 }
 
-func (b *Balancer) recordProcessUDP(pid int, addr net.Addr, adapter, ruleID string, data []byte) {
+func (b *Balancer) recordProcessUDP(pid int, addr net.Addr, adapter, ruleID string, data []byte, redirected bool) {
 	if pid <= 0 || b.inspectedPID.Load() != int64(pid) || addr == nil {
 		return
 	}
 	entry := ProcessActivity{Protocol: "UDP", Destination: addr.String(), Adapter: adapter, RuleID: ruleID}
-	if udp, ok := addr.(*net.UDPAddr); ok && udp.Port == 53 {
+	if udp, ok := addr.(*net.UDPAddr); redirected || (ok && udp.Port == 53) {
+		entry.DNS = true
 		var parser dnsmessage.Parser
 		if header, err := parser.Start(data); err == nil && !header.Response {
 			if question, err := parser.Question(); err == nil {

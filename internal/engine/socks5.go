@@ -105,6 +105,7 @@ func (b *Balancer) handleSocks5(ctx context.Context, c net.Conn) {
 	}
 
 	policy := b.resolvePolicy(app.Name, app.Path, host)
+	policy.PID = app.PID
 	up, sl, fam, err := b.DialTCPFor(ctx, host, port, policy)
 	if err != nil {
 		rep := byte(repFailure)
@@ -121,7 +122,7 @@ func (b *Balancer) handleSocks5(ctx context.Context, c net.Conn) {
 	socksReply(c, repOK)
 	traffic, stopTracking := b.trackProcess(app.PID)
 	defer stopTracking()
-	b.recordProcessTCP(app.PID, host, port, sl.Name, policy.RuleID)
+	b.recordProcessTCP(policy, host, port, sl.Name)
 	meter, limiter := b.meterFor(policy)
 	relayWithTraffic(c, up, sl, fam, b.S, limiter, traffic, meter)
 	b.flushRuleMeter(meter)
