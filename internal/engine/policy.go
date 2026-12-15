@@ -87,7 +87,7 @@ type flowLimiter struct {
 }
 
 func newFlowLimiter(mbitPerSec float64) *flowLimiter {
-	if mbitPerSec <= 0 {
+	if mbitPerSec <= 0 || CheckLimit(mbitPerSec) != nil {
 		return nil
 	}
 	rate := mbitPerSec * bytesPerMbit

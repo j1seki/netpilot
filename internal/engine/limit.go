@@ -83,6 +83,10 @@ const LimitMaxMbps = 1e6
 // value overflows the wait into a negative duration, which throttles nothing.
 const LimitMinMbps = 0.1
 
+// QuotaThrottleMbps is NetPilot's fixed temporary rate when a data quota
+// is exhausted. A manual limit cannot request this special rate.
+const QuotaThrottleMbps = 0.01
+
 // ParseLimit reads a cap written by a person: "10", "7.5", "0", "off" or "unlimited". It returns
 // 0 for no cap. Both the tray and `net-merge limit` use it, so both accept the same spellings and
 // reject the same nonsense.
@@ -113,6 +117,11 @@ func CheckLimit(mbitPerSec float64) error {
 
 // limitChunkFor is how many bytes one wait covers at this rate.
 func limitChunkFor(bytesPerSec float64) int {
+	// Keep writes responsive under the temporary quota throttle. At that
+	// rate a 16 KiB chunk alone would take over 13 seconds to refill.
+	if bytesPerSec < LimitMinMbps*bytesPerMbit {
+		return max(1, int(bytesPerSec*0.2))
+	}
 	n := bytesPerSec * limitChunkTime.Seconds()
 	switch {
 	case n < limitChunkMin:

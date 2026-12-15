@@ -1943,7 +1943,7 @@ func (s *NetPilotService) enforceAdapterQuotas() {
 			threshold *= 0.9
 		}
 		if cap.DataUsedMB >= threshold {
-			limits[cap.InterfaceName] = 0.01
+			limits[cap.InterfaceName] = engine.QuotaThrottleMbps
 		}
 	}
 	if len(limits) == 0 && len(s.quotaLimit) == 0 {

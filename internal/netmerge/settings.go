@@ -82,7 +82,7 @@ func (l liveSettings) validate() error {
 		}
 	}
 	for adapter, limit := range l.Limits {
-		if strings.TrimSpace(adapter) == "" || limit <= 0 || limit > 1e6 || math.IsNaN(limit) {
+		if strings.TrimSpace(adapter) == "" || limit == 0 || engine.CheckLimit(limit) != nil {
 			return fmt.Errorf("invalid speed cap for %q", adapter)
 		}
 	}

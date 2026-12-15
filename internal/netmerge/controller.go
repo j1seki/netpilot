@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -979,8 +978,11 @@ func (c *Controller) SetAutostart(enabled bool) error {
 
 // SetLimit sets the maximum bandwidth in Mbit/s for a specific network adapter.
 func (c *Controller) SetLimit(adapter string, mbps float64) error {
-	if strings.TrimSpace(adapter) == "" || math.IsNaN(mbps) || mbps < 0 || mbps > 1e6 {
-		return fmt.Errorf("provide an adapter and a speed cap between 0 and 1,000,000 Mbit/s")
+	if strings.TrimSpace(adapter) == "" {
+		return fmt.Errorf("select an adapter for the speed cap")
+	}
+	if err := engine.CheckLimit(mbps); err != nil {
+		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

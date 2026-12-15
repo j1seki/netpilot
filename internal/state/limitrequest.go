@@ -140,7 +140,7 @@ func ReadQuotaLease(dir string, now time.Time) map[string]float64 {
 		return nil
 	}
 	for name, rate := range lease.Limits {
-		if name == "" || rate <= 0 || rate > 1e6 {
+		if name == "" || rate == 0 || (rate != engine.QuotaThrottleMbps && engine.CheckLimit(rate) != nil) {
 			delete(lease.Limits, name)
 		}
 	}

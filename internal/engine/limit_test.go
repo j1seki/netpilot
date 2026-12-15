@@ -286,3 +286,10 @@ func TestLimitsFollowAdapters(t *testing.T) {
 		t.Fatalf("Limits() = %v after clearing C, want empty", limits)
 	}
 }
+
+func TestQuotaThrottleChunk(t *testing.T) {
+	rate := QuotaThrottleMbps * bytesPerMbit
+	if size := limitChunkFor(rate); size <= 0 || float64(size) > rate/4 {
+		t.Fatalf("quota throttle chunk %d would stall slow flows", size)
+	}
+}

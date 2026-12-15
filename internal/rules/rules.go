@@ -167,8 +167,8 @@ func (e *Engine) ValidateRule(r db.RuleRecord) error {
 	if !strings.EqualFold(r.PreferredInterface, "FASTEST") && r.PreferredInterface == r.FallbackInterface && r.FallbackInterface != "" {
 		return errors.New("fallback interface cannot be identical to preferred interface (causes failover loop)")
 	}
-	if r.BandwidthLimitMbps < 0 {
-		return errors.New("bandwidth limit cannot be negative")
+	if err := engine.CheckLimit(r.BandwidthLimitMbps); err != nil {
+		return err
 	}
 	if r.DataQuotaMB < 0 || r.DataUsedMB < 0 {
 		return errors.New("data quota and usage cannot be negative")

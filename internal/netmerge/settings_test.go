@@ -240,3 +240,28 @@ func TestConnectionProfileOnlyChangesRouting(t *testing.T) {
 		t.Fatal("Mobile save changed routing mode")
 	}
 }
+
+func TestManualCapsUseEngineRange(t *testing.T) {
+	c := NewController(t.TempDir())
+	defer c.Close()
+	if err := c.SetLimit("cell", 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, rate := range []float64{0.001, engine.QuotaThrottleMbps, 1e7} {
+		if err := c.SetLimit("cell", rate); err == nil {
+			t.Fatalf("saved invalid manual cap %v", rate)
+		}
+		if err := c.RestoreSettings(nil, map[string]float64{"cell": rate}, nil); err == nil {
+			t.Fatalf("imported invalid manual cap %v", rate)
+		}
+	}
+	if _, limits, err := c.BackupSettings(); err != nil || limits["cell"] != 1 || c.sched.Limits()["cell"] != 1 {
+		t.Fatalf("failed save changed prior cap: %v, %v", limits, err)
+	}
+	if err := c.SetLimit("cell", engine.LimitMinMbps); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetLimit("cell", 0); err != nil {
+		t.Fatal(err)
+	}
+}

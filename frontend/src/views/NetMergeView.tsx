@@ -77,8 +77,8 @@ export const NetMergeView = ({ active, telemetry }: LiveViewProps) => {
   const handleApplyLimit = (name: string) => {
     const mbps = Number(limitInputs[name]);
     return run('limit', async () => {
-      if (!Number.isFinite(mbps) || mbps < 0 || mbps > 1_000_000) {
-        throw new Error('Enter a speed cap between 0 and 1,000,000 Mbit/s.');
+      if (!Number.isFinite(mbps) || (mbps !== 0 && mbps < 0.1) || mbps > 1_000_000) {
+        throw new Error('Enter 0 for unlimited or a cap from 0.1 to 1,000,000 Mbit/s.');
       }
       await api.setNetMergeLimit(name, mbps);
       setLimitInputs(prev => {
