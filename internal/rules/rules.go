@@ -170,8 +170,8 @@ func (e *Engine) ValidateRule(r db.RuleRecord) error {
 	if r.BandwidthLimitMbps < 0 {
 		return errors.New("bandwidth limit cannot be negative")
 	}
-	if r.DataQuotaMB < 0 {
-		return errors.New("data quota cannot be negative")
+	if r.DataQuotaMB < 0 || r.DataUsedMB < 0 {
+		return errors.New("data quota and usage cannot be negative")
 	}
 	if dns := strings.TrimSpace(r.CustomDNS); dns != "" {
 		if _, err := engine.ParseDNSAddress(dns); err != nil {

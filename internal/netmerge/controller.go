@@ -3,7 +3,9 @@ package netmerge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"os"
@@ -76,6 +78,7 @@ type StatusInfo struct {
 
 // Controller coordinates all net-merge operations directly inside NetPilot.
 type Controller struct {
+	limitsDir    string
 	mu           sync.RWMutex
 	installMu    sync.Mutex
 	stateDir     string
@@ -157,6 +160,16 @@ func newController(stateDir, configDir string) *Controller {
 		stopCh:     make(chan struct{}),
 	}
 
+	c.limitsDir = stateDir
+	if runtime.GOOS == "darwin" && configDir != "" && configDir != stateDir {
+		// The desktop user cannot write the daemon's global macOS directory.
+		c.limitsDir = configDir
+		if _, err := os.Stat(state.LimitsPath(configDir)); os.IsNotExist(err) {
+			if legacy, err := state.LoadLimits(stateDir); err == nil && len(legacy) > 0 {
+				_ = state.SaveLimits(configDir, legacy)
+			}
+		}
+	}
 	c.initScheduler()
 	return c
 }
@@ -233,6 +246,7 @@ func (c *Controller) applySchedulerModeLocked() {
 		live.apply(c.sched, c.balancer)
 	}
 	if c.policyServer != nil {
+		live.Limits = c.sched.Limits()
 		c.policyServer.setSettings(live)
 	}
 }
@@ -245,7 +259,7 @@ func (c *Controller) initScheduler() {
 	}
 	c.sched = engine.NewScheduler(initial)
 
-	if limits, err := state.LoadLimits(c.stateDir); err == nil {
+	if limits, err := state.LoadLimits(c.limitsDir); err == nil {
 		c.sched.SetLimits(limits)
 	}
 	c.balancer = engine.NewBalancer(c.sched)
@@ -618,7 +632,7 @@ func (c *Controller) GetStatus() (StatusInfo, error) {
 		Binary:         binInfo,
 	}
 
-	if lims, err := state.LoadLimits(c.stateDir); err == nil {
+	if lims, err := state.LoadLimits(c.limitsDir); err == nil {
 		info.Limits = lims
 	}
 
@@ -823,7 +837,12 @@ func (c *Controller) SetSystemWide(on bool) error {
 				policy.close()
 			}
 		}()
-		policy.setSettings(c.config.live())
+		settings := c.config.live()
+		settings.Limits = c.sched.Limits()
+		if err := settings.validate(); err != nil {
+			return err
+		}
+		policy.setSettings(settings)
 		args = append(args, "-policy-socket", policy.socket)
 	}
 
@@ -967,7 +986,7 @@ func (c *Controller) SetLimit(adapter string, mbps float64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	lims, err := state.LoadLimits(c.stateDir)
+	lims, err := state.LoadLimits(c.limitsDir)
 	if err != nil {
 		return err
 	}
@@ -976,17 +995,20 @@ func (c *Controller) SetLimit(adapter string, mbps float64) error {
 	} else {
 		lims[adapter] = mbps
 	}
-	if err := state.SaveLimits(c.stateDir, lims); err != nil {
+	if err := state.SaveLimits(c.limitsDir, lims); err != nil {
 		return err
 	}
 	if c.sched != nil {
 		c.sched.SetLimit(adapter, mbps)
 	}
 
-	_ = state.SendLimit(c.stateDir, state.LimitRequest{
-		Adapter: adapter,
-		Mbps:    mbps,
-	})
+	if c.policyServer != nil {
+		c.applySchedulerModeLocked()
+	} else if !c.tunOn {
+		if _, active := state.Read(c.stateDir); active {
+			return state.SendLimit(c.stateDir, state.LimitRequest{Adapter: adapter, Mbps: mbps})
+		}
+	}
 	return nil
 }
 
@@ -1158,18 +1180,89 @@ func (c *Controller) UpdateTunnel(changes TunnelChanges) error {
 	return c.saveRoutingLocked(cfg)
 }
 
-// SaveConfig updates the full routing configuration from a backup or profile.
+// SaveConfig updates NetPilot's full routing configuration.
 func (c *Controller) SaveConfig(cfg Config) error {
+	return c.RestoreSettings(&cfg, nil, nil)
+}
+
+// BackupSettings reads a coherent snapshot of the manual limits and routing
+// settings. Temporary quota throttles never become permanent speed caps.
+func (c *Controller) BackupSettings() (Config, map[string]float64, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	limits, err := state.LoadLimits(c.limitsDir)
+	return c.config.clone(), limits, err
+}
+
+// RestoreSettings coordinates the desktop's settings files with the SQLite
+// transaction. The callback must only write the database, without reentering
+// this controller. Publish the new scheduler settings after all writes succeed.
+func (c *Controller) RestoreSettings(config *Config, limits map[string]float64, commit func() error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := ValidateConfig(cfg); err != nil {
-		return err
+	cfg := c.config
+	if config != nil {
+		cfg = config.clone()
+		if err := ValidateConfig(cfg); err != nil {
+			return err
+		}
+		cfg.EngineSource, cfg.BinaryPath, cfg.Autostart = c.config.EngineSource, c.config.BinaryPath, c.config.Autostart
+		if cfg.RoutingMode == "backup" && cfg.EngineSource != "builtin" {
+			return fmt.Errorf("Backup Failover requires the NetPilot engine. Switch engines in Settings first")
+		}
+		cfg = normalizeConfig(cfg)
 	}
-	cfg.EngineSource, cfg.BinaryPath = c.config.EngineSource, c.config.BinaryPath
-	if cfg.RoutingMode == "backup" && cfg.EngineSource != "builtin" {
-		return fmt.Errorf("Backup Failover requires the NetPilot engine. Switch engines in Settings first")
+	var prior, next map[string]float64
+	if len(limits) > 0 {
+		var err error
+		prior, err = state.LoadLimits(c.limitsDir)
+		if err != nil {
+			return err
+		}
+		next = maps.Clone(prior)
+		maps.Copy(next, limits)
+		settings := cfg.live()
+		settings.Limits = next
+		if err := settings.validate(); err != nil {
+			return err
+		}
 	}
-	return c.saveRoutingLocked(normalizeConfig(cfg))
+	previous := c.config
+	if config != nil {
+		c.config = cfg
+		if err := c.saveConfigLocked(); err != nil {
+			c.config = previous
+			return err
+		}
+	}
+	rollback := func(cause error) error {
+		if config != nil {
+			c.config = previous
+			cause = errors.Join(cause, c.saveConfigLocked())
+		}
+		return cause
+	}
+	if next != nil {
+		if err := state.SaveLimits(c.limitsDir, next); err != nil {
+			return rollback(err)
+		}
+	}
+	if commit != nil {
+		if err := commit(); err != nil {
+			if prior != nil {
+				err = errors.Join(err, state.SaveLimits(c.limitsDir, prior))
+			}
+			return rollback(err)
+		}
+	}
+	if next != nil {
+		c.sched.SetLimits(next)
+	}
+	if !c.socksRunning {
+		c.socksAddr = cfg.SocksAddress
+	}
+	c.applySchedulerModeLocked()
+	return nil
 }
 
 // Only update live forwarding after the complete configuration is durable.

@@ -528,6 +528,7 @@ export interface ConfigImportResult {
   adapterCapsImported: number;
   labelsImported: number;
   netMergeImported: boolean;
+  speedLimitsImported: number;
 }
 
 export interface ConfigBundle {
@@ -538,6 +539,7 @@ export interface ConfigBundle {
   rules: RuleRecord[];
   adapterCaps: AdapterCapRecord[];
   adapterLabels?: AdapterLabelRecord[];
+  speedLimits?: Record<string, number>;
   netMerge?: NetMergeConfig;
 }
 

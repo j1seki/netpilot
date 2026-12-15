@@ -1,6 +1,7 @@
 package netmerge
 
 import (
+	"errors"
 	"net"
 	"path/filepath"
 	"reflect"
@@ -174,4 +175,30 @@ func TestBackupStatusMatchesSchedulerTiers(t *testing.T) {
 	check("phone (Primary)")
 	cfg.IPv6Mode = "off"
 	check("No healthy adapter")
+}
+
+func TestFailedDatabaseRestoreRollsBackFilesAndScheduler(t *testing.T) {
+	dir := t.TempDir()
+	c := NewController(dir)
+	defer c.Close()
+	if err := c.SetRoutingMode("backup", "wifi", "cell"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetLimit("cell", 8); err != nil {
+		t.Fatal(err)
+	}
+	cfg := c.GetConfig()
+	cfg.RoutingMode = "speed"
+	err := c.RestoreSettings(&cfg, map[string]float64{"cell": 4}, func() error { return errors.New("database unavailable") })
+	if err == nil {
+		t.Fatal("reported a successful restore")
+	}
+	reopened := NewController(dir)
+	defer reopened.Close()
+	for _, ctrl := range []*Controller{c, reopened} {
+		mode, first, second := ctrl.sched.Mode()
+		if mode != engine.ModeBackup || first != "wifi" || second != "cell" || ctrl.sched.Limits()["cell"] != 8 || ctrl.GetConfig().RoutingMode != "backup" {
+			t.Fatalf("partial restore: %+v %v", ctrl.GetConfig(), ctrl.sched.Limits())
+		}
+	}
 }

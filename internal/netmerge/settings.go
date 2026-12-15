@@ -18,6 +18,7 @@ import (
 // Running flows retain their adapter. These are the settings the desktop and
 // its elevated helper can change without recreating the tunnel or the listener.
 type liveSettings struct {
+	Limits                                        map[string]float64
 	RoutingMode, PrimaryAdapter, SecondaryAdapter string
 	IPv6Mode, Scheduling                          string
 	AutoWeight                                    bool
@@ -40,6 +41,9 @@ func (cfg Config) clone() Config {
 }
 
 func (l liveSettings) apply(s *engine.Scheduler, b *engine.Balancer) {
+	if l.Limits != nil && !maps.Equal(l.Limits, s.Limits()) {
+		s.SetLimits(l.Limits)
+	}
 	s.SetAuto(l.AutoWeight)
 	s.SetLatencyAware(l.Scheduling == "low-latency")
 	s.SetProbeTargets(l.ProbeTargetsV4, l.ProbeTargetsV6)
@@ -74,6 +78,11 @@ func (l liveSettings) validate() error {
 				}
 				return fmt.Errorf("invalid %s probe %q. Enter a hostname or %s address with an optional port from 1 to 65535", family, address, family)
 			}
+		}
+	}
+	for adapter, limit := range l.Limits {
+		if strings.TrimSpace(adapter) == "" || limit <= 0 || limit > 1e6 || math.IsNaN(limit) {
+			return fmt.Errorf("invalid speed cap for %q", adapter)
 		}
 	}
 	if data, err := json.Marshal(l); err != nil || len(data) >= policyMessageLimit {
@@ -140,6 +149,9 @@ func ValidateConfig(cfg Config) error {
 	}
 	if cfg.Scheduling != "" && cfg.Scheduling != "balanced" && cfg.Scheduling != "low-latency" {
 		return fmt.Errorf("unknown scheduling profile %q", cfg.Scheduling)
+	}
+	if cfg.CloseAction != "" && cfg.CloseAction != "close" && cfg.CloseAction != "minimize" {
+		return fmt.Errorf("invalid close action %q", cfg.CloseAction)
 	}
 	if cfg.RescanSec < 0 || time.Duration(cfg.RescanSec) > math.MaxInt64/time.Second {
 		return fmt.Errorf("invalid rescan interval")

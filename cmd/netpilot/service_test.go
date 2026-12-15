@@ -210,3 +210,59 @@ func TestResetDataUsageService(t *testing.T) {
 		t.Fatalf("counter not cleared: %+v", caps)
 	}
 }
+
+func TestPortableLimitsAndInvalidImportIsAllOrNothing(t *testing.T) {
+	svc, database := newTestService(t)
+	ctrl := netmerge.NewController(t.TempDir())
+	defer ctrl.Close()
+	svc.netmergeCtrl = ctrl
+	if err := ctrl.SetLimit("phone", 3.5); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.SetQuotaLimits(map[string]float64{"phone": 0.01}); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := svc.ExportConfigBundle()
+	if err != nil || bundle.SpeedLimits["phone"] != 3.5 {
+		t.Fatalf("manual caps missing from export: %+v, %v", bundle, err)
+	}
+	bundle.Rules = []db.RuleRecord{{ID: " policy ", AppName: " sample  ", PreferredInterface: " phone ", Enabled: true}}
+	bundle.NetMerge.MTU = 1450
+	bundle.SpeedLimits["phone"] = 1
+	original := ctrl.GetConfig()
+	for _, fail := range []func(*ConfigBundle){
+		func(b *ConfigBundle) { b.Version = 2 },
+		func(b *ConfigBundle) { cfg := *b.NetMerge; cfg.MTU = -1; b.NetMerge = &cfg },
+		func(b *ConfigBundle) { cfg := *b.NetMerge; cfg.SocksAddress = "0.0.0.0:1080"; b.NetMerge = &cfg },
+		func(b *ConfigBundle) {
+			cfg := *b.NetMerge
+			cfg.ProbeTargetsV4 = []string{"broken:port"}
+			b.NetMerge = &cfg
+		},
+		func(b *ConfigBundle) {
+			b.Rules = append(b.Rules, db.RuleRecord{ID: "policy", AppName: "other", PreferredInterface: "wifi"})
+		},
+		func(b *ConfigBundle) { b.SpeedLimits = map[string]float64{"phone": -1} },
+	} {
+		bad := bundle
+		fail(&bad)
+		if _, err := svc.ImportConfigBundle(bad); err == nil {
+			t.Fatalf("bad import succeeded: %+v", bad)
+		}
+		rules, err := database.ListRules()
+		if err != nil || len(rules) != 0 {
+			t.Fatalf("bad import wrote rules: %+v, %v", rules, err)
+		}
+		got, limits, err := ctrl.BackupSettings()
+		if err != nil || got.MTU != original.MTU || limits["phone"] != 3.5 {
+			t.Fatalf("bad import wrote settings: %+v %v %v", got, limits, err)
+		}
+	}
+	if _, err := svc.ImportConfigBundle(bundle); err != nil {
+		t.Fatal(err)
+	}
+	exported, err := svc.ExportConfigBundle()
+	if err != nil || exported.NetMerge.MTU != 1450 || exported.SpeedLimits["phone"] != 1 || len(exported.Rules) != 1 || exported.Rules[0].ID != "policy" || exported.Rules[0].AppName != "sample" || exported.Rules[0].PreferredInterface != "phone" {
+		t.Fatalf("incorrect restore: %+v, %v", exported, err)
+	}
+}

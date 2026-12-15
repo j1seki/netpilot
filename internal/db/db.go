@@ -182,6 +182,38 @@ type RuleRecord struct {
 	UpdatedAt          time.Time `json:"updatedAt"`
 }
 
+type settingsWriter interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
+// ImportSettings merges a validated portable backup in one SQLite transaction.
+// Readers see either the old settings or the complete import.
+func (d *Database) ImportSettings(rules []RuleRecord, caps []AdapterCapRecord, labels []AdapterLabelRecord) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	tx, err := d.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, rule := range rules {
+		if err := putRule(tx, rule, false); err != nil {
+			return err
+		}
+	}
+	for _, cap := range caps {
+		if err := putAdapterCap(tx, cap); err != nil {
+			return err
+		}
+	}
+	for _, label := range labels {
+		if err := putAdapterLabel(tx, label.InterfaceName, label.Label); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // SaveRule inserts or updates a routing rule.
 func (d *Database) SaveRule(r RuleRecord) error {
 	return d.saveRule(r, false)
@@ -195,6 +227,10 @@ func (d *Database) EditRule(r RuleRecord) error {
 func (d *Database) saveRule(r RuleRecord, preserveUsage bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return putRule(d.db, r, preserveUsage)
+}
+
+func putRule(exec settingsWriter, r RuleRecord, preserveUsage bool) error {
 
 	query := `
 	INSERT INTO rules (id, app_name, app_path, domain_pattern, preferred_interface, fallback_interface, priority, bandwidth_limit_mbps, data_quota_mb, data_used_mb, custom_dns, enabled, updated_at)
@@ -218,7 +254,7 @@ func (d *Database) saveRule(r RuleRecord, preserveUsage bool) error {
 		enabledInt = 1
 	}
 
-	_, err := d.db.Exec(query, r.ID, r.AppName, r.AppPath, r.DomainPattern, r.PreferredInterface, r.FallbackInterface, r.Priority, r.BandwidthLimitMbps, r.DataQuotaMB, r.DataUsedMB, r.CustomDNS, enabledInt, preserveUsage)
+	_, err := exec.Exec(query, r.ID, r.AppName, r.AppPath, r.DomainPattern, r.PreferredInterface, r.FallbackInterface, r.Priority, r.BandwidthLimitMbps, r.DataQuotaMB, r.DataUsedMB, r.CustomDNS, enabledInt, preserveUsage)
 	return err
 }
 
@@ -353,6 +389,10 @@ type AdapterCapRecord struct {
 func (d *Database) SaveAdapterCap(ac AdapterCapRecord) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return putAdapterCap(d.db, ac)
+}
+
+func putAdapterCap(exec settingsWriter, ac AdapterCapRecord) error {
 
 	query := `
 	INSERT INTO adapter_caps (interface_name, rx_limit_mbps, tx_limit_mbps, data_quota_mb, data_used_mb, enabled, updated_at)
@@ -369,7 +409,7 @@ func (d *Database) SaveAdapterCap(ac AdapterCapRecord) error {
 	if ac.Enabled {
 		enabledInt = 1
 	}
-	_, err := d.db.Exec(query, ac.InterfaceName, ac.RxLimitMbps, ac.TxLimitMbps, ac.DataQuotaMB, ac.DataUsedMB, enabledInt)
+	_, err := exec.Exec(query, ac.InterfaceName, ac.RxLimitMbps, ac.TxLimitMbps, ac.DataQuotaMB, ac.DataUsedMB, enabledInt)
 	return err
 }
 
@@ -488,6 +528,10 @@ func (d *Database) ListAdapterLabels() ([]AdapterLabelRecord, error) {
 func (d *Database) SaveAdapterLabel(name, label string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return putAdapterLabel(d.db, name, label)
+}
+
+func putAdapterLabel(exec settingsWriter, name, label string) error {
 
 	name = strings.TrimSpace(name)
 	label = strings.TrimSpace(label)
@@ -495,10 +539,10 @@ func (d *Database) SaveAdapterLabel(name, label string) error {
 		return fmt.Errorf("adapter name is required")
 	}
 	if label == "" {
-		_, err := d.db.Exec("DELETE FROM adapter_labels WHERE interface_name = ?", name)
+		_, err := exec.Exec("DELETE FROM adapter_labels WHERE interface_name = ?", name)
 		return err
 	}
-	_, err := d.db.Exec(`
+	_, err := exec.Exec(`
 		INSERT INTO adapter_labels (interface_name, label, updated_at)
 		VALUES (?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(interface_name) DO UPDATE SET
