@@ -3,11 +3,11 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"runtime"
 	"time"
 
 	"netpilot/internal/notify"
+	"netpilot/internal/settingsfile"
 )
 
 type notificationPreferences struct {
@@ -62,7 +62,7 @@ func (s *NetPilotService) setNotifications(prefs notificationPreferences) error 
 	if err != nil {
 		return err
 	}
-	if err := writePrivateFile(s.notificationFile, data); err != nil {
+	if err := settingsfile.Write(s.notificationFile, data); err != nil {
 		return err
 	}
 	s.notificationPrefs = prefs
@@ -86,25 +86,4 @@ func (s *NetPilotService) publishNotification(category, title, body string) noti
 		return notificationDelivery{Desktop: "unavailable", DesktopError: err.Error()}
 	}
 	return notificationDelivery{Desktop: "submitted"}
-}
-
-func writePrivateFile(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".netpilot-settings-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, writeErr := f.Write(data)
-	closeErr := f.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), path)
 }

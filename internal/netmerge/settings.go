@@ -33,7 +33,8 @@ func (cfg Config) live() liveSettings {
 	}
 }
 
-func (cfg Config) clone() Config {
+// Clone returns an independent copy, including maps and probe lists.
+func (cfg Config) Clone() Config {
 	cfg.ProbeTargetsV4 = slices.Clone(cfg.ProbeTargetsV4)
 	cfg.ProbeTargetsV6 = slices.Clone(cfg.ProbeTargetsV6)
 	cfg.Weights = maps.Clone(cfg.Weights)

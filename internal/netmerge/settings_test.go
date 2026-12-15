@@ -31,7 +31,7 @@ func TestSettingsSyncAndModeConfirmation(t *testing.T) {
 	c.mu.Lock()
 	c.launchedSince, c.launchedPID = st.Since, st.PID
 	c.launched = BinaryInfo{EngineSource: "builtin"}
-	c.launchedConfig = c.config.clone()
+	c.launchedConfig = c.config.Clone()
 	c.policyServer = server
 	c.applySchedulerModeLocked()
 	c.mu.Unlock()
@@ -200,5 +200,43 @@ func TestFailedDatabaseRestoreRollsBackFilesAndScheduler(t *testing.T) {
 		if mode != engine.ModeBackup || first != "wifi" || second != "cell" || ctrl.sched.Limits()["cell"] != 8 || ctrl.GetConfig().RoutingMode != "backup" {
 			t.Fatalf("partial restore: %+v %v", ctrl.GetConfig(), ctrl.sched.Limits())
 		}
+	}
+}
+
+func TestConnectionProfileOnlyChangesRouting(t *testing.T) {
+	c := NewController(t.TempDir())
+	defer c.Close()
+	original := c.GetConfig()
+	original.CloseAction = "close"
+	original.SocksAddress = "127.0.0.1:19009"
+	original.ShowConsole = true
+	if err := c.SaveConfig(original); err != nil {
+		t.Fatal(err)
+	}
+	profile := Config{RoutingMode: "backup", PrimaryAdapter: "cell", SecondaryAdapter: "wifi", MTU: 1320,
+		IPv6Mode: "off", Scheduling: "low-latency", ProbeTargetsV4: []string{"192.0.2.1"}, Autostart: true,
+		EngineSource: "external", BinaryPath: "ignore", SocksAddress: "127.0.0.1:19023", CloseAction: "minimize"}
+	before, err := c.ApplyProfile(profile)
+	if err != nil || !reflect.DeepEqual(before, original) {
+		t.Fatalf("state before profile: %+v, %v", before, err)
+	}
+	cfg := c.GetConfig()
+	if cfg.Autostart || cfg.BinaryPath != "" || cfg.EngineSource != "builtin" || cfg.SocksAddress != original.SocksAddress ||
+		cfg.CloseAction != "close" || !cfg.ShowConsole || cfg.MTU != 1320 || !cfg.MobileSettings().Equal(profile.MobileSettings()) {
+		t.Fatalf("profile was applied incorrectly: %+v", cfg)
+	}
+	if mode, p, s := c.sched.Mode(); mode != engine.ModeBackup || p != "cell" || s != "wifi" {
+		t.Fatal("scheduler did not receive profile")
+	}
+	stale := original.MobileSettings()
+	if _, err := c.SaveMobileSettingsIfCurrent(stale, &stale); err == nil || !reflect.DeepEqual(cfg, c.GetConfig()) {
+		t.Fatal("stale Mobile form overwrote profile")
+	}
+	actual := cfg.MobileSettings()
+	if _, err := c.SaveMobileSettingsIfCurrent(stale, &actual); err != nil {
+		t.Fatal(err)
+	}
+	if c.GetConfig().RoutingMode != "backup" {
+		t.Fatal("Mobile save changed routing mode")
 	}
 }

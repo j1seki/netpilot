@@ -24,6 +24,7 @@ import (
 	"netpilot/internal/netmerge/embedded"
 	"netpilot/internal/nics"
 	"netpilot/internal/platform"
+	"netpilot/internal/settingsfile"
 	"netpilot/internal/state"
 	"netpilot/internal/tun"
 )
@@ -609,7 +610,7 @@ func (c *Controller) GetStatus() (StatusInfo, error) {
 
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	inProcOn, inProcSince, cfg := c.tunOn, c.tunSince, c.config.clone()
+	inProcOn, inProcSince, cfg := c.tunOn, c.tunSince, c.config.Clone()
 
 	snap := []engine.SlotStats{}
 	if c.sched != nil {
@@ -871,7 +872,7 @@ func (c *Controller) SetSystemWide(on bool) error {
 				return fmt.Errorf("the running engine has no connection to NetPilot's application rules")
 			}
 			c.launchedPID, c.launched = st.PID, bin
-			c.launchedConfig = c.config.clone()
+			c.launchedConfig = c.config.Clone()
 			c.launchedSince = st.Since
 			c.policyServer = policy
 			return nil
@@ -994,6 +995,11 @@ func (c *Controller) SetLimit(adapter string, mbps float64) error {
 		delete(lims, adapter)
 	} else {
 		lims[adapter] = mbps
+	}
+	settings := c.config.live()
+	settings.Limits = lims
+	if err := settings.validate(); err != nil {
+		return err
 	}
 	if err := state.SaveLimits(c.limitsDir, lims); err != nil {
 		return err
@@ -1129,10 +1135,24 @@ func DefaultMobileSettings() MobileSettings {
 
 // SaveMobileSettings updates the fields in the Mobile form as one config write.
 func (c *Controller) SaveMobileSettings(settings MobileSettings) (MobileSettings, error) {
+	return c.SaveMobileSettingsIfCurrent(settings, nil)
+}
+
+func (m MobileSettings) Equal(other MobileSettings) bool {
+	return m.MTU == other.MTU && m.IPv6Mode == other.IPv6Mode && m.Scheduling == other.Scheduling &&
+		slices.Equal(m.ProbeTargetsV4, other.ProbeTargetsV4) && slices.Equal(m.ProbeTargetsV6, other.ProbeTargetsV6)
+}
+
+// SaveMobileSettingsIfCurrent protects a Mobile draft if another view or
+// a profile updated the same fields while it was open.
+func (c *Controller) SaveMobileSettingsIfCurrent(settings MobileSettings, expected *MobileSettings) (MobileSettings, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	cfg := c.config
-	previous := cfg.clone().MobileSettings()
+	previous := cfg.Clone().MobileSettings()
+	if expected != nil && !previous.Equal(*expected) {
+		return previous, fmt.Errorf("tunnel settings changed while editing. Review the new values before applying")
+	}
 	cfg.MTU, cfg.IPv6Mode, cfg.Scheduling = settings.MTU, settings.IPv6Mode, settings.Scheduling
 	cfg.ProbeTargetsV4, cfg.ProbeTargetsV6 = settings.ProbeTargetsV4, settings.ProbeTargetsV6
 	return previous, c.saveRoutingLocked(cfg)
@@ -1144,7 +1164,7 @@ func (c *Controller) SetMobileTunnelSettings(mtu int, ipv6 string) (Config, erro
 	defer c.mu.Unlock()
 	cfg := c.config
 	cfg.MTU, cfg.IPv6Mode = mtu, ipv6
-	previous := c.config.clone()
+	previous := c.config.Clone()
 	return previous, c.saveRoutingLocked(cfg)
 }
 
@@ -1180,6 +1200,26 @@ func (c *Controller) UpdateTunnel(changes TunnelChanges) error {
 	return c.saveRoutingLocked(cfg)
 }
 
+// ApplyProfile changes only routing fields, retaining the desktop's current
+// engine, listener address, startup and window preferences.
+func (c *Controller) ApplyProfile(profile Config) (Config, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cfg := c.config
+	cfg.RoutingMode, cfg.PrimaryAdapter, cfg.SecondaryAdapter = profile.RoutingMode, profile.PrimaryAdapter, profile.SecondaryAdapter
+	cfg.MTU, cfg.IPv6Mode, cfg.Scheduling = profile.MTU, profile.IPv6Mode, profile.Scheduling
+	cfg.ProbeTargetsV4, cfg.ProbeTargetsV6 = profile.ProbeTargetsV4, profile.ProbeTargetsV6
+	cfg.AutoWeight = profile.AutoWeight
+	if err := ValidateConfig(cfg); err != nil {
+		return Config{}, err
+	}
+	if cfg.RoutingMode == "backup" && cfg.EngineSource != "builtin" {
+		return Config{}, fmt.Errorf("Backup profiles require the NetPilot engine")
+	}
+	previous := c.config.Clone()
+	return previous, c.saveRoutingLocked(normalizeConfig(cfg))
+}
+
 // SaveConfig updates NetPilot's full routing configuration.
 func (c *Controller) SaveConfig(cfg Config) error {
 	return c.RestoreSettings(&cfg, nil, nil)
@@ -1191,7 +1231,7 @@ func (c *Controller) BackupSettings() (Config, map[string]float64, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	limits, err := state.LoadLimits(c.limitsDir)
-	return c.config.clone(), limits, err
+	return c.config.Clone(), limits, err
 }
 
 // RestoreSettings coordinates the desktop's settings files with the SQLite
@@ -1202,7 +1242,7 @@ func (c *Controller) RestoreSettings(config *Config, limits map[string]float64, 
 	defer c.mu.Unlock()
 	cfg := c.config
 	if config != nil {
-		cfg = config.clone()
+		cfg = config.Clone()
 		if err := ValidateConfig(cfg); err != nil {
 			return err
 		}
@@ -1221,11 +1261,9 @@ func (c *Controller) RestoreSettings(config *Config, limits map[string]float64, 
 		}
 		next = maps.Clone(prior)
 		maps.Copy(next, limits)
-		settings := cfg.live()
-		settings.Limits = next
-		if err := settings.validate(); err != nil {
-			return err
-		}
+	}
+	if err := c.validateRoutingLocked(cfg, next); err != nil {
+		return err
 	}
 	previous := c.config
 	if config != nil {
@@ -1265,6 +1303,15 @@ func (c *Controller) RestoreSettings(config *Config, limits map[string]float64, 
 	return nil
 }
 
+func (c *Controller) validateRoutingLocked(cfg Config, limits map[string]float64) error {
+	settings := cfg.live()
+	if limits == nil && c.sched != nil {
+		limits = c.sched.Limits()
+	}
+	settings.Limits = limits
+	return settings.validate()
+}
+
 // Only update live forwarding after the complete configuration is durable.
 func (c *Controller) saveRoutingLocked(cfg Config) error {
 	if cfg.MTU < 1280 || cfg.MTU > 65535 {
@@ -1273,11 +1320,11 @@ func (c *Controller) saveRoutingLocked(cfg Config) error {
 	if cfg.RoutingMode == "backup" && cfg.EngineSource != "builtin" {
 		return fmt.Errorf("Backup Failover requires the NetPilot engine. Switch engines in Settings first")
 	}
-	if err := cfg.live().validate(); err != nil {
+	if err := c.validateRoutingLocked(cfg, nil); err != nil {
 		return err
 	}
 	previous := c.config
-	c.config = cfg.clone()
+	c.config = cfg.Clone()
 	if err := c.saveConfigLocked(); err != nil {
 		c.config = previous
 		return err
@@ -1293,7 +1340,7 @@ func (c *Controller) saveRoutingLocked(cfg Config) error {
 func (c *Controller) GetConfig() Config {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.config.clone()
+	return c.config.Clone()
 }
 
 func (c *Controller) saveConfigLocked() error {
@@ -1304,22 +1351,5 @@ func (c *Controller) saveConfigLocked() error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(c.configFile)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".netpilot-config-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(b)
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), c.configFile)
+	return settingsfile.Write(c.configFile, b)
 }

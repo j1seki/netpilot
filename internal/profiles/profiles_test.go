@@ -65,3 +65,74 @@ func TestBuiltinsApplyOnTopOfCurrentConfig(t *testing.T) {
 		t.Fatalf("builtin did not preserve current settings: %+v", lowLatency.NetMerge)
 	}
 }
+
+func TestLegacyProfilesAreCopiedOnFirstChange(t *testing.T) {
+	legacy, prefs := t.TempDir(), t.TempDir()
+	old, err := Open(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := old.Save(Profile{Name: "Gaming", NetMerge: netmerge.Config{MTU: 1420, ProbeTargetsV4: []string{"192.0.2.1"}, Weights: map[string]float64{"cell": 3}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenWithLegacy(prefs, legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.List()) != 1 {
+		t.Fatal("missing cached profile")
+	}
+	for _, userCopy := range []Profile{saved, store.List()[0]} {
+		userCopy.NetMerge.ProbeTargetsV4[0] = "invalid"
+		userCopy.NetMerge.Weights["cell"] = -1
+	}
+	got, ok := store.Get(saved.ID)
+	if !ok || got.NetMerge.ProbeTargetsV4[0] != "192.0.2.1" || got.NetMerge.Weights["cell"] != 3 {
+		t.Fatalf("shared profile data: %+v", got)
+	}
+	if err := store.Delete(saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]int{prefs: 0, legacy: 1} {
+		reopened, err := OpenWithLegacy(path, legacy)
+		if err != nil || len(reopened.List()) != want {
+			t.Fatalf("unexpected profile count at %q: %v", path, err)
+		}
+	}
+}
+
+func TestFailedProfileWriteKeepsCurrentList(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := store.Save(Profile{Name: "Travel"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.path += "/cannot-write"
+	if err := store.Delete(p.ID); err == nil {
+		t.Fatal("delete unexpectedly succeeded")
+	}
+	p.Name = "Changed"
+	if _, err := store.Save(p); err == nil {
+		t.Fatal("update unexpectedly succeeded")
+	}
+	if got, ok := store.Get(p.ID); !ok || got.Name != "Travel" {
+		t.Fatalf("loss after failed write: %+v", got)
+	}
+}
+
+func TestInvalidProfileCannotBeSaved(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(Profile{Name: "Invalid", NetMerge: netmerge.Config{MTU: 999}}); err == nil {
+		t.Fatal("accepted an invalid MTU")
+	}
+	if _, err := store.Save(Profile{Name: "Reserved", ID: " builtin-hotspot "}); err == nil {
+		t.Fatal("accepted a reserved id")
+	}
+}

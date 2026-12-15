@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,6 +40,7 @@ import (
 	"netpilot/internal/profiles"
 	"netpilot/internal/rules"
 	"netpilot/internal/scenarios"
+	"netpilot/internal/settingsfile"
 	"netpilot/internal/state"
 	"netpilot/internal/testrunner"
 	"netpilot/internal/ttlmgr"
@@ -94,6 +94,7 @@ type NetPilotService struct {
 	latencyCache     map[string]cachedLatency
 
 	profileStore *profiles.Store
+	profileError error
 	hotspotFile  string
 	hotspotMu    sync.Mutex
 	hotspot      hotspotStatus
@@ -178,10 +179,7 @@ func NewNetPilotService(
 	s.initUpdates()
 	s.initNotifications(filepath.Join(s.updateDir, "notifications.json"))
 	dir := state.DefaultDir()
-	_ = os.MkdirAll(dir, 0o755)
-	if store, err := profiles.Open(dir); err == nil {
-		s.profileStore = store
-	}
+	s.profileStore, s.profileError = profiles.OpenWithLegacy(s.updateDir, dir)
 	s.hotspotFile = filepath.Join(s.updateDir, "netpilot-hotspot.json")
 	s.hotspot.Profile = "hotspot-bypass"
 	data, err := os.ReadFile(s.hotspotFile)
@@ -1506,7 +1504,7 @@ func (s *NetPilotService) saveHotspotLocked(next hotspotStatus) error {
 		if err != nil {
 			return err
 		}
-		if err := writePrivateFile(s.hotspotFile, b); err != nil {
+		if err := settingsfile.Write(s.hotspotFile, b); err != nil {
 			return err
 		}
 	}
@@ -1552,19 +1550,31 @@ func (s *NetPilotService) detectedTethers() []string {
 
 type mobileSettingsRequest struct {
 	netmerge.MobileSettings
-	Adapter   string `json:"adapter"`
-	AutoApply bool   `json:"autoApply"`
-	Profile   string `json:"profile"`
+	Expected  *netmerge.MobileSettings `json:"expected,omitempty"`
+	Adapter   string                   `json:"adapter"`
+	AutoApply bool                     `json:"autoApply"`
+	Profile   string                   `json:"profile"`
 }
 
 func (s *NetPilotService) saveMobileSettings(req mobileSettingsRequest) (hotspotStatus, error) {
 	if s.netmergeCtrl == nil {
 		return hotspotStatus{}, fmt.Errorf("tunnel controller not initialized")
 	}
+	if req.Profile != "" {
+		if _, ok := hotspot.Get(req.Profile); !ok {
+			return hotspotStatus{}, fmt.Errorf("unknown hotspot preset %q", req.Profile)
+		}
+	}
 	var adapters []string
 	if req.Adapter != "" {
 		iface, err := net.InterfaceByName(req.Adapter)
-		_, eligible := s.benchmarkAdapter(req.Adapter)
+		eligible := false
+		for _, link := range s.netmergeCtrl.Uplinks() {
+			if link.Present && link.Name == req.Adapter {
+				eligible = true
+				break
+			}
+		}
 		if err != nil || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || nics.IsVirtualName(req.Adapter) ||
 			!eligible && (len(iface.HardwareAddr) == 0 || nics.VirtualAdapterMap()[iface.Index] != "") {
 			return hotspotStatus{}, fmt.Errorf("select a connected hotspot adapter")
@@ -1574,13 +1584,11 @@ func (s *NetPilotService) saveMobileSettings(req mobileSettingsRequest) (hotspot
 
 	s.hotspotMu.Lock()
 	defer s.hotspotMu.Unlock()
-	previous, err := s.netmergeCtrl.SaveMobileSettings(req.MobileSettings)
+	previous, err := s.netmergeCtrl.SaveMobileSettingsIfCurrent(req.MobileSettings, req.Expected)
 	if err != nil {
 		return s.hotspot, err
 	}
-	settingsChanged := previous.MTU != req.MTU || previous.IPv6Mode != req.IPv6Mode ||
-		previous.Scheduling != req.Scheduling || !slices.Equal(previous.ProbeTargetsV4, req.ProbeTargetsV4) ||
-		!slices.Equal(previous.ProbeTargetsV6, req.ProbeTargetsV6)
+	settingsChanged := !previous.Equal(req.MobileSettings)
 	next := s.hotspot
 	if !next.Enabled && (settingsChanged || len(adapters) > 0) {
 		next.Enabled = true
@@ -1593,7 +1601,7 @@ func (s *NetPilotService) saveMobileSettings(req mobileSettingsRequest) (hotspot
 		}
 		next.PrevMobile = &previousBeforeProfile
 	}
-	if _, ok := hotspot.Get(req.Profile); ok {
+	if req.Profile != "" {
 		next.Profile = req.Profile
 	}
 	next.AutoApply = req.AutoApply
@@ -1757,6 +1765,11 @@ func (s *NetPilotService) SaveProfile(p profiles.Profile) (profiles.Profile, err
 	if s.profileStore == nil {
 		return profiles.Profile{}, fmt.Errorf("profile store not initialized")
 	}
+	if p.Hotspot != "" {
+		if _, ok := hotspot.Get(p.Hotspot); !ok {
+			return profiles.Profile{}, fmt.Errorf("unknown hotspot preset %q", p.Hotspot)
+		}
+	}
 	if p.NetMerge.MTU == 0 && s.netmergeCtrl != nil {
 		p.NetMerge = s.netmergeCtrl.GetConfig()
 	}
@@ -1772,7 +1785,7 @@ func (s *NetPilotService) DeleteProfile(id string) error {
 }
 
 // ApplyProfile applies a saved or built-in profile, including its hotspot side effects.
-func (s *NetPilotService) ApplyProfile(ctx context.Context, id string) error {
+func (s *NetPilotService) ApplyProfile(_ context.Context, id string) error {
 	var p profiles.Profile
 	found := false
 	if s.profileStore != nil {
@@ -1789,17 +1802,41 @@ func (s *NetPilotService) ApplyProfile(ctx context.Context, id string) error {
 	if !found {
 		return fmt.Errorf("profile %q not found", id)
 	}
-	if s.netmergeCtrl != nil {
-		if p.NetMerge.RoutingMode == "backup" && s.netmergeCtrl.GetConfig().EngineSource != "builtin" {
-			return fmt.Errorf("this profile requires the NetPilot engine for Backup mode")
-		}
-		if err := s.netmergeCtrl.SaveConfig(p.NetMerge); err != nil {
-			return err
-		}
+	if s.netmergeCtrl == nil {
+		return fmt.Errorf("tunnel controller not initialized")
 	}
-	if p.Hotspot != "" {
-		_, err := s.ApplyHotspot(ctx, p.Hotspot, false)
+	s.hotspotMu.Lock()
+	defer s.hotspotMu.Unlock()
+	if p.Hotspot == "" {
+		_, err := s.netmergeCtrl.ApplyProfile(p.NetMerge)
 		return err
+	}
+	// A legacy combined profile must be usable in full before modifying
+	// either the saved settings or the running scheduler.
+	preset, ok := hotspot.Get(p.Hotspot)
+	if !ok {
+		return fmt.Errorf("unknown hotspot preset %q", p.Hotspot)
+	}
+	links := s.detectedTethers()
+	if len(links) == 0 {
+		return fmt.Errorf("connect the phone or cellular adapter for this profile")
+	}
+	p.NetMerge.MTU, p.NetMerge.IPv6Mode = preset.MTU, preset.IPv6Mode
+	previous, err := s.netmergeCtrl.ApplyProfile(p.NetMerge)
+	if err != nil {
+		return err
+	}
+	next := s.hotspot
+	if !next.Enabled {
+		before := previous.MobileSettings()
+		next.PrevMTU, next.PrevIPv6 = before.MTU, before.IPv6Mode
+		next.PrevMobile = &before
+	}
+	next.Enabled, next.Profile, next.MTU, next.Adapters = true, preset.ID, preset.MTU, links
+	next.AppliedAt, next.Note = time.Now().UTC(), "Connection profile applied"
+	if err := s.saveHotspotLocked(next); err != nil {
+		_, rollback := s.netmergeCtrl.ApplyProfile(previous)
+		return errors.Join(err, rollback)
 	}
 	return nil
 }
@@ -2165,6 +2202,11 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(s.RunSpeedtest(r.Context(), req))
 
 	case path == "profiles":
+		if s.profileError != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Could not open saved profiles. " + s.profileError.Error()})
+			return
+		}
 		switch r.Method {
 		case http.MethodDelete:
 			if err := s.DeleteProfile(r.URL.Query().Get("id")); err != nil {

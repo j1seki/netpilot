@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+
+	"netpilot/internal/settingsfile"
 )
 
 // The webview supplies the displayed data. Only a native save dialog can
@@ -41,7 +43,7 @@ func (s *NetPilotService) serveReportExport(w http.ResponseWriter, r *http.Reque
 		var path string
 		path, err = s.promptReportPath("netpilot-" + body.Kind + "-" + time.Now().Format("2006-01-02-150405") + extension)
 		if err == nil && path != "" {
-			err = writePrivateFile(path, append(data, '\n'))
+			err = settingsfile.Write(path, append(data, '\n'))
 		}
 		if err == nil {
 			_ = json.NewEncoder(w).Encode(map[string]bool{"saved": path != ""})

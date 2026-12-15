@@ -10,12 +10,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"netpilot/internal/netmerge"
+	"netpilot/internal/settingsfile"
 )
 
 // Profile is a saved configuration.
@@ -39,11 +41,20 @@ type Store struct {
 
 // Open loads the profile file. A missing file is an empty store, not an error.
 func Open(dir string) (*Store, error) {
+	return OpenWithLegacy(dir, "")
+}
+
+// OpenWithLegacy reads the previous cache location only when the user
+// preferences file is missing. Never overwrite or remove the old file.
+func OpenWithLegacy(dir, legacyDir string) (*Store, error) {
 	if dir == "" {
 		return nil, errors.New("profiles: state directory is empty")
 	}
 	s := &Store{path: filepath.Join(dir, "netpilot-profiles.json")}
 	b, err := os.ReadFile(s.path)
+	if os.IsNotExist(err) && legacyDir != "" && legacyDir != dir {
+		b, err = os.ReadFile(filepath.Join(legacyDir, "netpilot-profiles.json"))
+	}
 	if err == nil {
 		if err := json.Unmarshal(b, &s.items); err != nil {
 			return nil, err
@@ -54,11 +65,19 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
+func (p Profile) clone() Profile {
+	p.NetMerge = p.NetMerge.Clone()
+	return p
+}
+
 // List returns the user profiles sorted by name.
 func (s *Store) List() []Profile {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := append([]Profile(nil), s.items...)
+	out := make([]Profile, len(s.items))
+	for i, p := range s.items {
+		out[i] = p.clone()
+	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out
 }
@@ -69,7 +88,7 @@ func (s *Store) Get(id string) (Profile, bool) {
 	defer s.mu.Unlock()
 	for _, p := range s.items {
 		if p.ID == id {
-			return p, true
+			return p.clone(), true
 		}
 	}
 	return Profile{}, false
@@ -77,7 +96,12 @@ func (s *Store) Get(id string) (Profile, bool) {
 
 // Save inserts or updates a profile and persists it.
 func (s *Store) Save(p Profile) (Profile, error) {
+	p = p.clone()
 	p.Name = strings.TrimSpace(p.Name)
+	p.ID = strings.TrimSpace(p.ID)
+	if err := netmerge.ValidateConfig(p.NetMerge); err != nil {
+		return Profile{}, err
+	}
 	if p.Name == "" {
 		return Profile{}, errors.New("profile name is required")
 	}
@@ -93,22 +117,26 @@ func (s *Store) Save(p Profile) (Profile, error) {
 		p.CreatedAt = now
 	}
 	p.UpdatedAt = now
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = now
+	}
+	items := slices.Clone(s.items)
 	found := false
-	for i := range s.items {
+	for i := range items {
 		if s.items[i].ID == p.ID {
 			p.CreatedAt = s.items[i].CreatedAt
-			s.items[i] = p
+			items[i] = p
 			found = true
 			break
 		}
 	}
 	if !found {
-		s.items = append(s.items, p)
+		items = append(items, p)
 	}
-	if err := s.flushLocked(); err != nil {
+	if err := s.flushLocked(items); err != nil {
 		return Profile{}, err
 	}
-	return p, nil
+	return p.clone(), nil
 }
 
 // Delete removes a user profile.
@@ -117,23 +145,22 @@ func (s *Store) Delete(id string) error {
 	defer s.mu.Unlock()
 	for i := range s.items {
 		if s.items[i].ID == id {
-			s.items = append(s.items[:i], s.items[i+1:]...)
-			return s.flushLocked()
+			return s.flushLocked(slices.Delete(slices.Clone(s.items), i, i+1))
 		}
 	}
 	return errors.New("profile not found")
 }
 
-func (s *Store) flushLocked() error {
-	b, err := json.MarshalIndent(s.items, "", "  ")
+func (s *Store) flushLocked(items []Profile) error {
+	b, err := json.MarshalIndent(items, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := settingsfile.Write(s.path, b); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	s.items = items
+	return nil
 }
 
 func newID() string {
@@ -147,13 +174,12 @@ func newID() string {
 // silently revert fields the user changed later.
 func Builtins(current netmerge.Config) []Profile {
 	mk := func(id, name, desc string, mutate func(*netmerge.Config)) Profile {
-		cfg := current
-		cfg.Weights = cloneWeights(current.Weights)
-		mutate(&cfg)
-		return Profile{ID: id, Name: name, Description: desc, NetMerge: cfg, Builtin: true}
+		p := Profile{ID: id, Name: name, Description: desc, NetMerge: current, Builtin: true}.clone()
+		mutate(&p.NetMerge)
+		return p
 	}
 	return []Profile{
-		mk("builtin-max-speed", "Max Download", "Spread every flow across all healthy adapters.", func(c *netmerge.Config) {
+		mk("builtin-max-speed", "Max Download", "Distribute new connections across healthy adapters.", func(c *netmerge.Config) {
 			c.RoutingMode = "speed"
 			c.Scheduling = "balanced"
 			c.IPv6Mode = "auto"
@@ -173,15 +199,4 @@ func Builtins(current netmerge.Config) []Profile {
 			c.MTU = 1420
 		}),
 	}
-}
-
-func cloneWeights(in map[string]float64) map[string]float64 {
-	if in == nil {
-		return nil
-	}
-	out := make(map[string]float64, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
-	return out
 }
