@@ -53,7 +53,8 @@ jobs:
           echo "latest=$want" >> "$GITHUB_OUTPUT"
           echo "current=$have" >> "$GITHUB_OUTPUT"
           echo "Upstream net-merge target: v$want (current synced source: v$have)"
-          if [ "$want" = "$have" ] && [ "${{ github.event_name }}" = "schedule" ]; then
+          embedded=$(tr -d '[:space:]' < internal/netmerge/VERSION)
+          if [ "$want" = "$have" ] && [ "$embedded" = "v$want" ] && [ "${{ github.event_name }}" = "schedule" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -67,8 +68,10 @@ jobs:
         if: steps.check.outputs.changed == 'true'
         run: |
           CGO_ENABLED=0 go vet ./internal/... ./cmd/net-merge/...
+          export NETPILOT_TEST_ENGINE="${RUNNER_TEMP}/net-merge"
+          CGO_ENABLED=0 go build -o "$NETPILOT_TEST_ENGINE" ./cmd/net-merge
           CGO_ENABLED=0 go test ./internal/... ./cmd/net-merge/... ./tests/common/... ./tests/scenarios/...
-          CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/net-merge" ./cmd/net-merge
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/net-merge ./cmd/netpilot
 
       - name: Open or update sync pull request
         if: steps.check.outputs.changed == 'true'
@@ -94,7 +97,23 @@ jobs:
             exit 0
           fi
           git commit -m "chore(net-merge): sync engine to v${ver}"
-          git push -f origin "$branch"
+          # Never replace a contributor's follow-up to the bot's commit.
+          ref="refs/remotes/origin/$branch"
+          prior=$(git rev-parse --verify --quiet "$ref" || true)
+          if [ -n "$prior" ]; then
+            if [ "$(git log -1 --format=%ae "$prior")" != "41898282+github-actions[bot]@users.noreply.github.com" ] ||
+               [ "$(git log -1 --format=%s "$prior")" != "chore(net-merge): sync engine to v${ver}" ]; then
+              echo "::notice::Preserving work on $branch. Review it before resyncing."
+              exit 0
+            fi
+            if git diff --quiet "$prior" HEAD; then
+              echo "No new changes for $branch."
+            else
+              git push --force-with-lease="refs/heads/$branch:$prior" origin "HEAD:refs/heads/$branch"
+            fi
+          else
+            git push origin "HEAD:refs/heads/$branch"
+          fi
 
           existing=$(gh pr list --head "$branch" --base "$BASE_BRANCH" --state open \
             --json number --jq '.[0].number // empty')
@@ -110,10 +129,11 @@ jobs:
           v${ver}) so NetPilot's local engine changes are preserved. Conflicting
           changes fail the workflow instead of being overwritten.
 
-          Verification run on this branch:
+          Verification on this branch includes the following checks.
           - \`go vet ./internal/... ./cmd/net-merge/...\`
           - \`go test ./internal/... ./cmd/net-merge/... ./tests/common/... ./tests/scenarios/...\`
           - \`go build ./cmd/net-merge\`
+          - Windows amd64 build of both commands
 
           Review the diff and merge into \`${BASE_BRANCH}\`. This workflow never pushes
           to \`main\` and never creates a NetPilot release tag.

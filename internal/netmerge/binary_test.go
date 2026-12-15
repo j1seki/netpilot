@@ -17,6 +17,13 @@ func TestEmbeddedVersionMatchesVERSIONFile(t *testing.T) {
 	if want == "" {
 		t.Fatal("VERSION is empty")
 	}
+	synced, err := os.ReadFile("UPSTREAM_VERSION")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source := "v" + strings.TrimPrefix(strings.TrimSpace(string(synced)), "v"); source != want {
+		t.Fatalf("upstream source %s and runtime engine %s differ", source, want)
+	}
 	if got := EmbeddedVersion(); got != want {
 		t.Fatalf("EmbeddedVersion() = %q, want %q (VERSION file)", got, want)
 	}

@@ -162,5 +162,8 @@ if [ "$conflicts" -ne 0 ]; then
   exit 1
 fi
 
-echo "$new_tag" > "$upstream_version"
+# Update the release bundle pin only after every package merged. A
+# successful same-tag repair should also fix a stale runtime label.
+printf 'v%s\n' "$new_tag" > internal/netmerge/VERSION
+printf '%s\n' "$new_tag" > "$upstream_version"
 echo ">> Synced net-merge v${new_tag} (was v${have_tag})"
