@@ -193,9 +193,11 @@ def run():
         pass
     else:
         raise AssertionError("A quota-exceeded flow was accepted")
+    api("rules/reset-usage", {"id": "qa"})
+    assert source() == FIRST
     api("rules?id=qa", method="DELETE")
     assert source() == FIRST
-    print("PASS  Quota enforcement, removal and immediate return to primary")
+    print("PASS  Quota enforcement, selective reset, removal and immediate return to primary")
 
     api("netmerge/socks", dict(action="stop"))
 
@@ -225,7 +227,12 @@ if __name__ == "__main__":
         before = routes()
         app = subprocess.Popen([sys.argv[1], "-headless", "-mode", "live"])
         try:
-            run()
+            if sys.argv[2:] == ["--ui"]:
+                wait_for(lambda: api("branding"), "headless API")
+                wait_for(lambda: source() == FIRST, "first direct route")
+                subprocess.run(["node", Path(__file__).with_name("desktop.cjs")], check=True)
+            else:
+                run()
         finally:
             app.terminate()
             app.wait(timeout=12)

@@ -6,6 +6,14 @@ set -euo pipefail
 exe=$(realpath "${1:?usage: tests/linux/routing.sh ./dist/netpilot}")
 test_file=$(realpath "$(dirname "$0")/routing.py")
 test -x "$exe"
+case ${2:-} in
+  --ui)
+    # Keep the installed Playwright browser available inside the temporary home.
+    export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
+    ;;
+  "") ;;
+  *) echo "usage: $0 ./dist/netpilot [--ui]" >&2; exit 2 ;;
+esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export HOME="$work" XDG_CACHE_HOME="$work/cache" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state" XDG_RUNTIME_DIR="$work"
@@ -13,7 +21,7 @@ export NETPILOT_CONFIG_DIR="$work/config/netpilot"
 unset APPIMAGE
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy DBUS_SESSION_BUS_ADDRESS
 export ORIGINAL_NET_NS=$(readlink /proc/self/ns/net)
-unshare --user --map-root-user --net --pid --fork --mount-proc bash -seu -- "$exe" "$test_file" <<'LAB'
+unshare --user --map-root-user --net --pid --fork --mount-proc bash -seu -- "$exe" "$test_file" "${2:-}" <<'LAB'
 [[ $(readlink /proc/self/ns/net) != "$ORIGINAL_NET_NS" ]]
 ip link set lo up
 unshare --net -- sleep 180 &
@@ -36,5 +44,5 @@ for i in 1 2; do
   ip route add default via "192.0.$i.1" metric "$i"
 done
 gateway python3 "$2" gateway &
-python3 -u "$2" "$1"
+python3 -u "$2" "$1" "$3"
 LAB
