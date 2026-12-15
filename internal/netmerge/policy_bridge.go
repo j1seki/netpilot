@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -42,12 +43,23 @@ type policyServer struct {
 	mu          sync.Mutex
 	activity    policyActivity
 	inspectTill time.Time
+	settings    liveSettings
 }
 
-// The Linux desktop keeps ownership of its rule database. The privileged tunnel
+// The desktop keeps ownership of its rule database. The privileged tunnel
 // asks it for decisions over a Unix socket inside a user-private directory.
 func startPolicyServer(resolver engine.PolicyResolver) (*policyServer, error) {
-	dir, err := os.MkdirTemp("/tmp", "netpilot-policy-")
+	// Use a short path to fit the OS limit on Unix socket names. On
+	// Windows, inherit the ACL of the signed-in user's local application data.
+	base := "/tmp"
+	if runtime.GOOS == "windows" {
+		dir, err := os.UserCacheDir()
+		if err != nil {
+			return nil, err
+		}
+		base = dir
+	}
+	dir, err := os.MkdirTemp(base, "np-")
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +73,12 @@ func startPolicyServer(resolver engine.PolicyResolver) (*policyServer, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /settings", func(w http.ResponseWriter, _ *http.Request) {
+		bridge.mu.Lock()
+		settings := bridge.settings
+		bridge.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(settings)
 	})
 	mux.HandleFunc("POST /resolve", func(w http.ResponseWriter, r *http.Request) {
 		var lookup policyLookup
@@ -95,6 +113,14 @@ func startPolicyServer(resolver engine.PolicyResolver) (*policyServer, error) {
 	}
 	go bridge.server.Serve(listener)
 	return bridge, nil
+}
+
+// The helper polls this snapshot without acquiring the controller lock.
+// Shutdown can wait for the helper while its status request is in flight.
+func (s *policyServer) setSettings(settings liveSettings) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settings = settings
 }
 
 func (s *policyServer) close() {
@@ -155,6 +181,20 @@ func OpenPolicyClient(socket string) (*PolicyClient, error) {
 
 func (c *PolicyClient) Check() error {
 	return c.request(http.MethodGet, "/ready", nil, nil)
+}
+
+// SyncSettings doubles as the desktop heartbeat. Only the scheduler fields
+// are exchanged, never an executable path, engine selection, or host operation.
+func (c *PolicyClient) SyncSettings(b *engine.Balancer) error {
+	var settings liveSettings
+	if err := c.request(http.MethodGet, "/settings", nil, &settings); err != nil {
+		return err
+	}
+	if err := settings.validate(); err != nil {
+		return err
+	}
+	settings.apply(b.S, b)
+	return nil
 }
 
 // SyncActivity exchanges the selected PID and recent observations with the

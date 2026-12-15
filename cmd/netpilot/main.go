@@ -331,6 +331,11 @@ func main() {
 	sysTray.SetTooltip("NetPilot — Multi-Adapter Network Control Center")
 
 	trayMenu := app.NewMenu()
+	trayError := func(err error) {
+		if err != nil {
+			app.Dialog.Error().SetTitle("NetPilot").SetMessage(err.Error()).Show()
+		}
+	}
 
 	// 1. Open NetPilot Dashboard
 	openItem := trayMenu.Add("Open NetPilot")
@@ -373,6 +378,7 @@ func main() {
 				name := adapterSlots[slotIdx].name.Load()
 				if name != nil {
 					if err := service.SetNetMergeLimit(*name, capVal); err != nil {
+						trayError(err)
 						return
 					}
 					for k, o := range adapterSlots[slotIdx].capOpt {
@@ -396,7 +402,7 @@ func main() {
 	toggleItem := trayMenu.Add("Start Net-Merge")
 	toggleItem.OnClick(func(_ *application.Context) {
 		want := !netmergeCtrl.IsActive()
-		_ = service.SetNetMergeMode(want)
+		trayError(service.SetNetMergeMode(want))
 		active := netmergeCtrl.IsActive()
 		if active {
 			toggleItem.SetLabel("Stop Net-Merge")
@@ -414,19 +420,15 @@ func main() {
 	speedModeItem := trayMenu.AddRadio("Mode: Speed (Multi-Link Aggregation)", initCfg.RoutingMode != "backup")
 	backupModeItem := trayMenu.AddRadio("Mode: Backup (Primary -> Failover)", initCfg.RoutingMode == "backup")
 
-	speedModeItem.OnClick(func(_ *application.Context) {
-		_ = service.SetNetMergeRoutingMode("speed", "", "")
-		speedModeItem.SetChecked(true)
-		backupModeItem.SetChecked(false)
+	switchRouting := func(mode string) {
+		trayError(netmergeCtrl.SwitchMode(mode))
+		backup := netmergeCtrl.GetConfig().RoutingMode == "backup"
+		speedModeItem.SetChecked(!backup)
+		backupModeItem.SetChecked(backup)
 		trayMenu.Update()
-	})
-	backupModeItem.OnClick(func(_ *application.Context) {
-		if err := service.SetNetMergeRoutingMode("backup", "", ""); err == nil {
-			backupModeItem.SetChecked(true)
-			speedModeItem.SetChecked(false)
-		}
-		trayMenu.Update()
-	})
+	}
+	speedModeItem.OnClick(func(_ *application.Context) { switchRouting("speed") })
+	backupModeItem.OnClick(func(_ *application.Context) { switchRouting("backup") })
 
 	trayMenu.AddSeparator()
 
@@ -438,8 +440,8 @@ func main() {
 		if cur.IPv6Mode != "on" {
 			nextMode = "on"
 		}
-		_ = netmergeCtrl.SetIPv6Mode(nextMode)
-		useAllItem.SetChecked(nextMode != "on")
+		trayError(netmergeCtrl.SetIPv6Mode(nextMode))
+		useAllItem.SetChecked(netmergeCtrl.GetConfig().IPv6Mode != "on")
 		trayMenu.Update()
 	})
 
@@ -450,6 +452,7 @@ func main() {
 		if err := service.SetNetMergeAutostart(next); err == nil {
 			autostartItem.SetChecked(next)
 		} else {
+			trayError(err)
 			autostartItem.SetChecked(cur.Autostart)
 		}
 		trayMenu.Update()

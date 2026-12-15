@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,5 +129,19 @@ func TestDialPinnedForWithBandwidthCapKeepsTCPConn(t *testing.T) {
 	conn.Close()
 	if got := sched.Snapshot()[0].Active; got != 0 {
 		t.Fatalf("slot leaked after Close: active=%d", got)
+	}
+}
+
+func TestDirectIPv6PolicyAppliesToSOCKSAndUDP(t *testing.T) {
+	b := NewBalancer(NewScheduler([]nics.Nic{{Name: "ipv6", IP6: net.IPv6loopback}}))
+	b.SetV6Mode(V6Off)
+	if conn, _, _, err := b.DialTCPFor(t.Context(), "::1", 443, FlowPolicy{}); err == nil || conn != nil || !strings.Contains(err.Error(), "IPv6") {
+		t.Fatalf("literal IPv6 bypassed IPv6 off: %v", err)
+	}
+	if conn, err := b.ListenUDPWithPolicy(t.Context(), Fam6, netip.MustParseAddrPort("[::1]:8000"), FlowPolicy{}); conn != nil || err == nil || !strings.Contains(err.Error(), "IPv6") {
+		t.Fatalf("UDP bypassed IPv6 off: %v", err)
+	}
+	if got := b.S.Snapshot()[0].Total; got != 0 {
+		t.Fatalf("dial attempted on disabled family, total %d", got)
 	}
 }

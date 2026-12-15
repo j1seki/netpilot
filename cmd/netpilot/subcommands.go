@@ -200,8 +200,17 @@ func (c *nmCommon) boot(trayMode func() string) (*engine.Scheduler, *engine.Bala
 	if c.rescan <= 0 {
 		return nil, nil, fmt.Errorf("-rescan must be a positive duration")
 	}
-	if c.scheduling != "balanced" && c.scheduling != "low-latency" {
-		return nil, nil, fmt.Errorf("-scheduling must be balanced or low-latency")
+	probes := func(list string) []string {
+		return strings.FieldsFunc(list, func(r rune) bool { return r == ',' })
+	}
+	c.mode = strings.ToLower(c.mode)
+	if c.mode == "" {
+		return nil, nil, fmt.Errorf("-mode must be speed or backup")
+	}
+	cfg := netmerge.Config{RoutingMode: c.mode, PrimaryAdapter: c.primary, SecondaryAdapter: c.secondary,
+		Scheduling: c.scheduling, IPv6Mode: c.ipv6, ProbeTargetsV4: probes(c.probe4), ProbeTargetsV6: probes(c.probe6)}
+	if err := netmerge.ValidateConfig(cfg); err != nil {
+		return nil, nil, err
 	}
 	if c.pprof != "" {
 		if err := nmStartPprof(c.pprof); err != nil {
@@ -218,7 +227,7 @@ func (c *nmCommon) boot(trayMode func() string) (*engine.Scheduler, *engine.Bala
 	sched := engine.NewScheduler(ns)
 	sched.SetAuto(c.auto && len(c.weights) == 0)
 	sched.SetLatencyAware(c.scheduling == "low-latency")
-	sched.SetProbeTargets(strings.Split(c.probe4, ","), strings.Split(c.probe6, ","))
+	sched.SetProbeTargets(cfg.ProbeTargetsV4, cfg.ProbeTargetsV6)
 	if strings.EqualFold(c.mode, "backup") {
 		sched.SetMode(engine.ModeBackup, c.primary, c.secondary)
 	} else {
@@ -390,7 +399,7 @@ func nmCmdRun(args []string) {
 	hidden := fs.Bool("hidden", false, "when elevating, hide the new console window")
 	crashAfter := fs.Duration("crash-after", 0, "test only: exit abruptly after this long")
 	runFor := fs.Duration("for", 0, "turn off automatically after this long")
-	policySocket := fs.String("policy-socket", "", "Linux desktop application policy socket")
+	policySocket := fs.String("policy-socket", "", "desktop application policy socket")
 	fs.Parse(args)
 
 	if !platform.IsAdmin() {
@@ -424,6 +433,9 @@ func nmCmdRun(args []string) {
 	var policies *netmerge.PolicyClient
 	if *policySocket != "" {
 		policies, err = netmerge.OpenPolicyClient(*policySocket)
+		if err == nil {
+			err = policies.SyncSettings(bal)
+		}
 		if err != nil {
 			logx.Printf("error: connect to desktop application rules: %v\n", err)
 			os.Exit(1)
@@ -463,7 +475,7 @@ func nmCmdRun(args []string) {
 			os.Exit(3)
 		case <-statusTick.C:
 			if policies != nil {
-				if err := policies.Check(); err != nil {
+				if err := policies.SyncSettings(bal); err != nil {
 					policyFailures++
 					if policyFailures < 3 {
 						continue

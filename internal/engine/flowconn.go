@@ -291,6 +291,9 @@ func (b *Balancer) ListenUDPWithPolicy(ctx context.Context, f Family, dst netip.
 	}
 	network := "udp4"
 	if f == Fam6 {
+		if !b.V6Allowed() {
+			return nil, errors.New("IPv6 is unavailable under the current policy")
+		}
 		network = "udp6"
 	}
 	tried := map[string]struct{}{}

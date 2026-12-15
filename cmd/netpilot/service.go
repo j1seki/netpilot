@@ -293,7 +293,7 @@ func (s *NetPilotService) stopForwarding() error {
 	s.networkMu.Lock()
 	defer s.networkMu.Unlock()
 	s.shuttingDown = true
-	return s.netmergeCtrl.StopOwned()
+	return s.netmergeCtrl.Close()
 }
 
 // ListRules returns all configured routing rules.
@@ -1248,12 +1248,15 @@ func (s *NetPilotService) SetNetMergeRoutingMode(mode, primary, secondary string
 	if s.netmergeCtrl == nil {
 		return fmt.Errorf("net-merge controller not initialized")
 	}
+	if err := s.netmergeCtrl.SetRoutingMode(mode, primary, secondary); err != nil {
+		return err
+	}
 	s.ringLog.Log(logger.LogEntry{
 		Level:     logger.LevelInfo,
 		Component: "NetMerge",
 		Message:   fmt.Sprintf("Routing mode updated to %s (primary=%s, secondary=%s)", mode, primary, secondary),
 	})
-	return s.netmergeCtrl.SetRoutingMode(mode, primary, secondary)
+	return nil
 }
 
 func (s *NetPilotService) GetCloseAction() string {
@@ -2780,7 +2783,18 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 
 	case path == "netmerge/config":
-		if r.Method == http.MethodPost {
+		if r.Method == http.MethodPatch && s.netmergeCtrl != nil {
+			var changes netmerge.TunnelChanges
+			if !decodeAPIObject(w, r, &changes) {
+				return
+			}
+			if err := s.netmergeCtrl.UpdateTunnel(changes); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "saved"})
+		} else if r.Method == http.MethodPost {
 			var cfg netmerge.Config
 			if !decodeAPIObject(w, r, &cfg) {
 				return

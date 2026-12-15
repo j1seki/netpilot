@@ -227,16 +227,12 @@ func updateSchedulerFromDiscovery(sched *engine.Scheduler, found []nics.Nic, dis
 }
 
 func (c *Controller) applySchedulerModeLocked() {
-	if c.sched == nil {
-		return
+	live := c.config.live()
+	if c.sched != nil {
+		live.apply(c.sched, c.balancer)
 	}
-	c.sched.SetAuto(c.config.AutoWeight && len(c.config.Weights) == 0)
-	c.sched.SetLatencyAware(c.config.Scheduling == "low-latency")
-	c.sched.SetProbeTargets(c.config.ProbeTargetsV4, c.config.ProbeTargetsV6)
-	if c.config.RoutingMode == "backup" {
-		c.sched.SetMode(engine.ModeBackup, c.config.PrimaryAdapter, c.config.SecondaryAdapter)
-	} else {
-		c.sched.SetMode(engine.ModeSpeed, c.config.PrimaryAdapter, c.config.SecondaryAdapter)
+	if c.policyServer != nil {
+		c.policyServer.setSettings(live)
 	}
 }
 
@@ -247,15 +243,12 @@ func (c *Controller) initScheduler() {
 		initial = nil
 	}
 	c.sched = engine.NewScheduler(initial)
-	c.applySchedulerModeLocked()
 
 	if limits, err := state.LoadLimits(c.stateDir); err == nil {
 		c.sched.SetLimits(limits)
 	}
 	c.balancer = engine.NewBalancer(c.sched)
-	if v6, ok := engine.ParseV6Mode(c.config.IPv6Mode); ok {
-		c.balancer.SetV6Mode(v6)
-	}
+	c.applySchedulerModeLocked()
 
 	go c.sched.RunProbes(c.stopCh)
 	go func() {
@@ -446,12 +439,17 @@ func (c *Controller) GetCloseAction() string {
 func (c *Controller) SetCloseAction(action string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if strings.EqualFold(strings.TrimSpace(action), "close") {
-		c.config.CloseAction = "close"
-	} else {
-		c.config.CloseAction = "minimize"
+	action = strings.ToLower(strings.TrimSpace(action))
+	if action != "minimize" && action != "close" {
+		return fmt.Errorf("close action must be minimize or close")
 	}
-	return c.saveConfigLocked()
+	previous := c.config.CloseAction
+	c.config.CloseAction = action
+	if err := c.saveConfigLocked(); err != nil {
+		c.config.CloseAction = previous
+		return err
+	}
+	return nil
 }
 
 // SetRoutingMode updates the routing mode ("speed" vs "backup") and primary/secondary adapters.
@@ -459,49 +457,18 @@ func (c *Controller) SetRoutingMode(mode, primary, secondary string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	mode = strings.ToLower(strings.TrimSpace(mode))
-	switch mode {
-	case "backup":
-		if c.config.EngineSource != "builtin" {
-			return fmt.Errorf("Backup Failover requires the NetPilot engine; switch engines in Settings first")
-		}
-		if primary != "" && primary == secondary {
-			return fmt.Errorf("choose different primary and backup adapters")
-		}
-	case "speed":
-	default:
-		return fmt.Errorf("routing mode must be speed or backup")
-	}
-	previous := c.config
-	c.config.RoutingMode, c.config.PrimaryAdapter, c.config.SecondaryAdapter = mode, primary, secondary
-	if err := c.saveConfigLocked(); err != nil {
-		c.config = previous
-		return err
-	}
-	c.applySchedulerModeLocked()
-	return nil
+	cfg := c.config
+	cfg.RoutingMode, cfg.PrimaryAdapter, cfg.SecondaryAdapter = mode, primary, secondary
+	return c.saveRoutingLocked(cfg)
 }
 
-// SetScheduling switches between even load balancing and latency-aware scheduling.
-func (c *Controller) SetScheduling(profile string) error {
+// SwitchMode retains the adapter order when only the mode was selected.
+func (c *Controller) SwitchMode(mode string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if strings.EqualFold(strings.TrimSpace(profile), "low-latency") {
-		c.config.Scheduling = "low-latency"
-	} else {
-		c.config.Scheduling = "balanced"
-	}
-	c.applySchedulerModeLocked()
-	return c.saveConfigLocked()
-}
-
-// SetProbeTargets changes the reachability probe hosts. Empty lists restore the defaults.
-func (c *Controller) SetProbeTargets(v4, v6 []string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.config.ProbeTargetsV4 = append([]string(nil), v4...)
-	c.config.ProbeTargetsV6 = append([]string(nil), v6...)
-	c.applySchedulerModeLocked()
-	return c.saveConfigLocked()
+	cfg := c.config
+	cfg.RoutingMode = mode
+	return c.saveRoutingLocked(cfg)
 }
 
 // SetPolicyResolver wires the per-application rule engine into the live balancer.
@@ -523,7 +490,7 @@ func (c *Controller) desktopPolicyTunnelLocked() bool {
 }
 
 func (c *Controller) ownsPolicyTunnel(st *state.Status) bool {
-	return c.policyServer != nil && st.EngineSource == "builtin" && st.SystemAppRules &&
+	return c.policyServer != nil && c.launchedPID > 0 && st.EngineSource == "builtin" && st.SystemAppRules &&
 		st.PID == c.launchedPID && st.Since.Equal(c.launchedSince)
 }
 
@@ -531,26 +498,43 @@ func resolveActiveAdapter(isRunning bool, cfg Config, snap []engine.SlotStats) s
 	if !isRunning {
 		return "System Default"
 	}
-	if cfg.RoutingMode == "backup" {
-		// Check if PrimaryAdapter is present and up
-		for _, s := range snap {
-			isPrimary := s.Name == cfg.PrimaryAdapter || cfg.PrimaryAdapter == "" && s.Name != cfg.SecondaryAdapter
-			if isPrimary && s.Present && s.State != "no internet" {
-				return s.Name + " (Primary)"
-			}
+	if cfg.RoutingMode != "backup" {
+		return "net-merge"
+	}
+	// Match the scheduler's health tiers. The dashboard shows the IPv4
+	// route when available and the IPv6 route on IPv6-only networks.
+	for _, ipv6 := range []bool{false, true} {
+		if ipv6 && cfg.IPv6Mode == "off" {
+			break
 		}
-		for _, s := range snap {
-			if s.Name == cfg.SecondaryAdapter && s.Present && s.State != "no internet" {
-				return s.Name + " (Backup Active)"
+		for _, tier := range []string{"up", "checking"} {
+			backup, fallback := "", ""
+			for _, slot := range snap {
+				health := slot.State
+				if ipv6 {
+					health = slot.State6
+				}
+				if !slot.Present || health != tier {
+					continue
+				}
+				switch {
+				case slot.Name == cfg.PrimaryAdapter || cfg.PrimaryAdapter == "" && slot.Name != cfg.SecondaryAdapter:
+					return slot.Name + " (Primary)"
+				case slot.Name == cfg.SecondaryAdapter:
+					backup = slot.Name
+				case fallback == "":
+					fallback = slot.Name
+				}
 			}
-		}
-		for _, s := range snap {
-			if s.Present && s.State != "no internet" {
-				return s.Name + " (Failover)"
+			if backup != "" {
+				return backup + " (Backup Active)"
+			}
+			if fallback != "" {
+				return fallback + " (Failover)"
 			}
 		}
 	}
-	return "net-merge"
+	return "No healthy adapter"
 }
 
 // GetStatus returns the current net-merge status and slot statistics without spawning processes on every poll.
@@ -562,7 +546,7 @@ func (c *Controller) GetStatus() (StatusInfo, error) {
 
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	inProcOn, inProcSince, cfg := c.tunOn, c.tunSince, c.config
+	inProcOn, inProcSince, cfg := c.tunOn, c.tunSince, c.config.clone()
 
 	snap := []engine.SlotStats{}
 	if c.sched != nil {
@@ -623,18 +607,18 @@ func (c *Controller) GetStatus() (StatusInfo, error) {
 		if st.RoutingMode == "backup" {
 			info.RoutingMode = "backup"
 		}
-		if st.PID == c.launchedPID && (st.Since.Equal(c.launchedSince) || st.EngineSource == "builtin") {
+		if c.launchedPID > 0 && st.PID == c.launchedPID && st.Since.Equal(c.launchedSince) {
 			info.RunningVersion = c.launched.Version
 			info.RunningSource = c.launched.EngineSource
-			info.RoutingMode = c.launchedConfig.RoutingMode
 			if st.MTU == 0 {
 				st.MTU = c.launchedConfig.MTU
 			}
 			if st.EngineSource == "" {
+				info.RoutingMode = c.launchedConfig.RoutingMode
 				st.PrimaryAdapter, st.SecondaryAdapter = c.launchedConfig.PrimaryAdapter, c.launchedConfig.SecondaryAdapter
 			}
 		}
-		info.RestartForMode = true
+		info.RestartForMode = !info.SystemAppRules
 		info.RunningMTU = st.MTU
 		info.ModeChangePending = info.RoutingMode != cfg.RoutingMode ||
 			(cfg.RoutingMode == "backup" && (st.PrimaryAdapter != cfg.PrimaryAdapter || st.SecondaryAdapter != cfg.SecondaryAdapter))
@@ -645,7 +629,7 @@ func (c *Controller) GetStatus() (StatusInfo, error) {
 		}
 		info.DefaultAdapter = "net-merge"
 		if info.RoutingMode == "backup" {
-			live := Config{RoutingMode: "backup", PrimaryAdapter: st.PrimaryAdapter, SecondaryAdapter: st.SecondaryAdapter}
+			live := Config{RoutingMode: "backup", PrimaryAdapter: st.PrimaryAdapter, SecondaryAdapter: st.SecondaryAdapter, IPv6Mode: cfg.IPv6Mode}
 			info.ActiveAdapter = resolveActiveAdapter(true, live, info.NICs)
 		} else {
 			info.ActiveAdapter = "net-merge"
@@ -679,6 +663,9 @@ func (c *Controller) SetSystemWide(on bool) error {
 	}
 
 	c.closePolicyServerLocked()
+	if err := c.config.live().validate(); err != nil {
+		return err
+	}
 	c.applySchedulerModeLocked()
 	_ = embedded.EnsureWintunDLL(c.stateDir)
 
@@ -776,23 +763,24 @@ func (c *Controller) SetSystemWide(on bool) error {
 	_ = state.Prepare(c.stateDir)
 
 	var policy *policyServer
-	if runtime.GOOS == "linux" && !platform.IsAdmin() && bin.EngineSource == "builtin" && c.policy != nil {
+	if !platform.IsAdmin() && bin.EngineSource == "builtin" && c.policy != nil {
 		var err error
 		policy, err = startPolicyServer(c.policy)
 		if err != nil {
-			return fmt.Errorf("start application routing policy server: %w", err)
+			return fmt.Errorf("could not start local application routing. Try running NetPilot as administrator: %w", err)
 		}
 		defer func() {
 			if c.policyServer != policy {
 				policy.close()
 			}
 		}()
+		policy.setSettings(c.config.live())
 		args = append(args, "-policy-socket", policy.socket)
 	}
 
 	var launchErr error
 	if runtime.GOOS == "windows" && !platform.IsAdmin() && bin.EngineSource == "builtin" {
-		// Trigger UAC elevation directly on our single binary (`netpilot.exe run ...`)
+		// Start only the privileged runner. The desktop still owns the database.
 		launchErr = platform.RelaunchElevated(args, true)
 	} else if runtime.GOOS == "linux" && !platform.IsAdmin() {
 		launchErr = startElevatedLinux(bin.Path, args, bin.EngineSource == "builtin")
@@ -815,7 +803,7 @@ func (c *Controller) SetSystemWide(on bool) error {
 				return fmt.Errorf("the running engine has no connection to NetPilot's application rules")
 			}
 			c.launchedPID, c.launched = st.PID, bin
-			c.launchedConfig = c.config
+			c.launchedConfig = c.config.clone()
 			c.launchedSince = st.Since
 			c.policyServer = policy
 			return nil
@@ -995,23 +983,17 @@ func (c *Controller) StartSocks5(listenAddr string) error {
 		}
 	}
 
-	host, port, err := net.SplitHostPort(strings.TrimSpace(listenAddr))
+	address, err := parseSocksAddress(listenAddr)
 	if err != nil {
-		return fmt.Errorf("invalid SOCKS5 address: %w", err)
+		return err
 	}
-	if strings.EqualFold(host, "localhost") {
-		host = "127.0.0.1"
-	}
-	if ip := net.ParseIP(host); ip == nil || ip.To4() == nil || !ip.IsLoopback() {
-		return fmt.Errorf("the SOCKS5 proxy requires an IPv4 loopback address such as 127.0.0.1:1080")
-	}
-	ln, err := net.Listen("tcp4", net.JoinHostPort(host, port))
+	ln, err := net.Listen("tcp4", address)
 	if err != nil {
 		return fmt.Errorf("failed to bind SOCKS5 listener on %s: %w", listenAddr, err)
 	}
 
 	previous := c.config.SocksAddress
-	c.config.SocksAddress = listenAddr
+	c.config.SocksAddress = address
 	if err := c.saveConfigLocked(); err != nil {
 		c.config.SocksAddress = previous
 		_ = ln.Close()
@@ -1052,16 +1034,9 @@ func (c *Controller) stopSocks5Locked() error {
 func (c *Controller) SetIPv6Mode(mode string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	v6, ok := engine.ParseV6Mode(mode)
-	if !ok {
-		v6 = engine.V6Auto
-		mode = "auto"
-	}
-	c.config.IPv6Mode = mode
-	if c.balancer != nil {
-		c.balancer.SetV6Mode(v6)
-	}
-	return c.saveConfigLocked()
+	cfg := c.config
+	cfg.IPv6Mode = mode
+	return c.saveRoutingLocked(cfg)
 }
 
 // MobileSettings contains the tunnel settings edited together in Mobile.
@@ -1085,88 +1060,90 @@ func DefaultMobileSettings() MobileSettings {
 func (c *Controller) SaveMobileSettings(settings MobileSettings) (MobileSettings, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	previous := c.config
-	v6, ok := engine.ParseV6Mode(settings.IPv6Mode)
-	if settings.MTU < 1280 || settings.MTU > 65535 || !ok {
-		return previous.MobileSettings(), fmt.Errorf("set an MTU between 1280 and 65535 and a valid IPv6 policy")
-	}
-	if settings.Scheduling != "balanced" && settings.Scheduling != "low-latency" {
-		return previous.MobileSettings(), fmt.Errorf("unknown scheduling profile %q", settings.Scheduling)
-	}
-	c.config.MTU, c.config.IPv6Mode, c.config.Scheduling = settings.MTU, settings.IPv6Mode, settings.Scheduling
-	c.config.ProbeTargetsV4 = append([]string(nil), settings.ProbeTargetsV4...)
-	c.config.ProbeTargetsV6 = append([]string(nil), settings.ProbeTargetsV6...)
-	if err := c.saveConfigLocked(); err != nil {
-		c.config = previous
-		return previous.MobileSettings(), err
-	}
-	c.applySchedulerModeLocked()
-	if c.balancer != nil {
-		c.balancer.SetV6Mode(v6)
-	}
-	return previous.MobileSettings(), nil
+	cfg := c.config
+	previous := cfg.clone().MobileSettings()
+	cfg.MTU, cfg.IPv6Mode, cfg.Scheduling = settings.MTU, settings.IPv6Mode, settings.Scheduling
+	cfg.ProbeTargetsV4, cfg.ProbeTargetsV6 = settings.ProbeTargetsV4, settings.ProbeTargetsV6
+	return previous, c.saveRoutingLocked(cfg)
 }
 
-// SetMobileTunnelSettings updates only the settings shared with Mobile profiles.
+// SetMobileTunnelSettings updates only the settings shared with Mobile presets.
 func (c *Controller) SetMobileTunnelSettings(mtu int, ipv6 string) (Config, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	previous := c.config
-	v6, ok := engine.ParseV6Mode(ipv6)
-	if mtu < 1280 || mtu > 65535 || !ok {
-		return previous, fmt.Errorf("invalid tunnel MTU or IPv6 mode")
-	}
-	c.config.MTU, c.config.IPv6Mode = mtu, ipv6
-	if err := c.saveConfigLocked(); err != nil {
-		c.config = previous
-		return previous, err
-	}
-	if c.balancer != nil {
-		c.balancer.SetV6Mode(v6)
-	}
-	return previous, nil
+	cfg := c.config
+	cfg.MTU, cfg.IPv6Mode = mtu, ipv6
+	previous := c.config.clone()
+	return previous, c.saveRoutingLocked(cfg)
 }
 
-// SetSchedulerSettings saves the Mobile scheduler form without overwriting other settings.
 func (c *Controller) SetSchedulerSettings(profile string, v4, v6 []string) error {
-	if profile != "balanced" && profile != "low-latency" {
-		return fmt.Errorf("unknown scheduling profile %q", profile)
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	previous := c.config
-	c.config.Scheduling = profile
-	c.config.ProbeTargetsV4 = append([]string(nil), v4...)
-	c.config.ProbeTargetsV6 = append([]string(nil), v6...)
-	if err := c.saveConfigLocked(); err != nil {
-		c.config = previous
-		return err
-	}
-	c.applySchedulerModeLocked()
-	return nil
+	cfg := c.config
+	cfg.Scheduling, cfg.ProbeTargetsV4, cfg.ProbeTargetsV6 = profile, v4, v6
+	return c.saveRoutingLocked(cfg)
 }
 
-// SaveConfig updates and persists the net-merge configuration.
+// TunnelChanges contains only fields edited on the Net-Merge page. A delayed
+// save must not restore a stale profile, routing mode or sign-in preference.
+type TunnelChanges struct {
+	MTU        *int    `json:"mtu"`
+	IPv6Mode   *string `json:"ipv6Mode"`
+	AutoWeight *bool   `json:"autoWeight"`
+}
+
+func (c *Controller) UpdateTunnel(changes TunnelChanges) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cfg := c.config
+	if changes.MTU != nil {
+		cfg.MTU = *changes.MTU
+	}
+	if changes.IPv6Mode != nil {
+		cfg.IPv6Mode = *changes.IPv6Mode
+	}
+	if changes.AutoWeight != nil {
+		cfg.AutoWeight = *changes.AutoWeight
+	}
+	return c.saveRoutingLocked(cfg)
+}
+
+// SaveConfig updates the full routing configuration from a backup or profile.
 func (c *Controller) SaveConfig(cfg Config) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
-	// Engine selection goes through SetEngineSource, so a stale settings form
-	// cannot change the engine behind the user's back.
+	if err := ValidateConfig(cfg); err != nil {
+		return err
+	}
 	cfg.EngineSource, cfg.BinaryPath = c.config.EngineSource, c.config.BinaryPath
-	cfg = normalizeConfig(cfg)
+	if cfg.RoutingMode == "backup" && cfg.EngineSource != "builtin" {
+		return fmt.Errorf("Backup Failover requires the NetPilot engine. Switch engines in Settings first")
+	}
+	return c.saveRoutingLocked(normalizeConfig(cfg))
+}
+
+// Only update live forwarding after the complete configuration is durable.
+func (c *Controller) saveRoutingLocked(cfg Config) error {
+	if cfg.MTU < 1280 || cfg.MTU > 65535 {
+		return fmt.Errorf("set an MTU between 1280 and 65535")
+	}
+	if cfg.RoutingMode == "backup" && cfg.EngineSource != "builtin" {
+		return fmt.Errorf("Backup Failover requires the NetPilot engine. Switch engines in Settings first")
+	}
+	if err := cfg.live().validate(); err != nil {
+		return err
+	}
 	previous := c.config
-	c.config = cfg
+	c.config = cfg.clone()
 	if err := c.saveConfigLocked(); err != nil {
 		c.config = previous
 		return err
 	}
-	c.applySchedulerModeLocked()
-	if c.balancer != nil {
-		if v6, ok := engine.ParseV6Mode(cfg.IPv6Mode); ok {
-			c.balancer.SetV6Mode(v6)
-		}
+	if !c.socksRunning {
+		c.socksAddr = cfg.SocksAddress
 	}
+	c.applySchedulerModeLocked()
 	return nil
 }
 
@@ -1174,7 +1151,7 @@ func (c *Controller) SaveConfig(cfg Config) error {
 func (c *Controller) GetConfig() Config {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.config
+	return c.config.clone()
 }
 
 func (c *Controller) saveConfigLocked() error {

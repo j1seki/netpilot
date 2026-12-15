@@ -290,8 +290,24 @@ func (s *Scheduler) LatencyAware() bool {
 func (s *Scheduler) SetProbeTargets(v4, v6 []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.probe4 = cleanTargets(v4)
-	s.probe6 = cleanTargets(v6)
+	// A new target supersedes any in-flight result for the previous target.
+	// Keep current health until the replacement probe completes.
+	for f, targets := range [2][]string{cleanTargets(v4), cleanTargets(v6)} {
+		current := &s.probe4
+		if Family(f) == Fam6 {
+			current = &s.probe6
+		}
+		if slices.Equal(*current, targets) {
+			continue
+		}
+		*current = targets
+		for _, slot := range s.slots {
+			slot.probing[f] = nil
+			slot.lastProbe[f] = time.Time{}
+			slot.heard[f] = time.Time{}
+			slot.rttOK[f] = false
+		}
+	}
 }
 
 func (s *Scheduler) probeTargets(f Family) []string {

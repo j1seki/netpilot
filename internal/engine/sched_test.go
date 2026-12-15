@@ -1016,3 +1016,23 @@ func TestGameModeKeepsTheGameOnItsLink(t *testing.T) {
 		t.Fatal("without Game Mode the sockets must spread as before")
 	}
 }
+
+func TestChangingProbeTargetsSupersedesOldResults(t *testing.T) {
+	s := NewScheduler([]nics.Nic{{Name: "cell", IP: net.ParseIP("192.0.2.25"), Phone: true}})
+	first := s.probeDue()[0]
+	s.SetProbeTargets([]string{"192.0.2.1"}, nil)
+	jobs := s.probeDue()
+	if len(jobs) != 1 {
+		t.Fatalf("expected immediate probe, got %v", jobs)
+	}
+	s.SetProbeTargets([]string{"192.0.2.1:443"}, nil)
+	s.finishProbe(first, false, 0)
+	s.finishProbe(jobs[0], true, 12*time.Millisecond)
+	if current := s.Snapshot()[0]; current.State != "up" || current.LatencyMs != 12 {
+		t.Fatalf("health based on obsolete target or reset: %+v", current)
+	}
+	s.SetProbeTargets([]string{"192.0.2.2"}, nil)
+	if current := s.Snapshot()[0]; current.State != "up" || current.LatencyMs != 0 {
+		t.Fatalf("retain health only until new sample: %+v", current)
+	}
+}

@@ -158,7 +158,7 @@ func (b *Balancer) DialTCPFor(ctx context.Context, host string, port int, policy
 		}
 		return b.dialTCPAddress(ctx, server.Addr().String(), int(server.Port()), policy)
 	}
-	if ip, _ := netip.ParseAddr(host); !ip.IsValid() && policy.CustomDNS != "" {
+	if ip, _ := netip.ParseAddr(host); !ip.IsValid() && (policy.CustomDNS != "" || b.V6Allowed()) {
 		resolved, err := b.resolveHost(ctx, host, policy)
 		if err != nil {
 			return nil, nil, Fam4, &dialError{rep: repHostUnreachable, err: err}
@@ -172,7 +172,7 @@ func (b *Balancer) DialTCPFor(ctx context.Context, host string, port int, policy
 			lastErr = err
 		}
 		if lastErr == nil {
-			lastErr = &dialError{rep: repHostUnreachable, err: errors.New("custom DNS returned no usable addresses")}
+			lastErr = &dialError{rep: repHostUnreachable, err: errors.New("DNS returned no usable addresses")}
 		}
 		return nil, nil, Fam4, lastErr
 	}
@@ -182,6 +182,9 @@ func (b *Balancer) DialTCPFor(ctx context.Context, host string, port int, policy
 func (b *Balancer) dialTCPAddress(ctx context.Context, host string, port int, policy FlowPolicy) (net.Conn, *Slot, Family, error) {
 	f, network := Fam4, "tcp4"
 	if ip, _ := netip.ParseAddr(host); ip.Unmap().Is6() {
+		if !b.V6Allowed() {
+			return nil, nil, Fam6, &dialError{rep: repNetUnreachable, err: errors.New("IPv6 is unavailable under the current policy")}
+		}
 		f, network = Fam6, "tcp6"
 	}
 

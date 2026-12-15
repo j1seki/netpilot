@@ -34,6 +34,14 @@ func (b *Balancer) dnsAddress(value string) (netip.AddrPort, error) {
 }
 
 func (b *Balancer) resolveHost(ctx context.Context, host string, policy FlowPolicy) ([]net.IP, error) {
+	if b.ConnectTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, b.ConnectTimeout)
+		defer cancel()
+	}
+	if policy.CustomDNS == "" {
+		return net.DefaultResolver.LookupIP(ctx, "ip", host)
+	}
 	server, err := b.dnsAddress(policy.CustomDNS)
 	if err != nil {
 		return nil, err
