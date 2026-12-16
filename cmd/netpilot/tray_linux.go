@@ -3,8 +3,10 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 
@@ -16,7 +18,14 @@ import (
 // and the NetPilot state directory. Wails itself owns and registers the StatusNotifierItem;
 // registering it again here produced two icons on desktops which proxy both KDE and
 // freedesktop watcher interfaces (notably AppImage hosts running AppIndicator).
-func prepareLinuxTrayEnvironment() {
+func prepareLinuxTrayEnvironment() bool {
+	// Wails needs this same shared connection to publish its tray properties.
+	// Without it, a later icon update can dereference uninitialised properties.
+	// A watcher can appear after login, so only require a working bus here.
+	conn, err := dbus.SessionBus()
+	if err != nil || !conn.Connected() {
+		return false
+	}
 	iconDir := filepath.Join(state.DefaultDir(), "icons")
 	_ = os.MkdirAll(iconDir, 0o755)
 	_ = os.WriteFile(filepath.Join(iconDir, "netpilot.png"), icon.PNG(true), 0o644)
@@ -35,23 +44,19 @@ func prepareLinuxTrayEnvironment() {
 			_ = os.WriteFile(filepath.Join(hicolor, "netpilot.png"), icon.PNG(true), 0o644)
 		}
 	}
+	return true
 }
 
-// isLinuxTrayHostAvailable checks whether any StatusNotifierWatcher or system tray host is active on DBus.
+// Only hide the window for the watcher that Wails actually registers with.
 func isLinuxTrayHostAvailable() bool {
 	conn, err := dbus.SessionBus()
 	if err != nil {
 		return false
 	}
-	for _, watcher := range []string{
-		"org.kde.StatusNotifierWatcher",
-		"org.freedesktop.StatusNotifierWatcher",
-	} {
-		var hasOwner bool
-		err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, watcher).Store(&hasOwner)
-		if err == nil && hasOwner {
-			return true
-		}
-	}
-	return false
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var hasOwner bool
+	err = conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0,
+		"org.kde.StatusNotifierWatcher").Store(&hasOwner)
+	return err == nil && hasOwner
 }

@@ -32,7 +32,7 @@ jobs:
         run: |
           # The runner apt mirror is occasionally flaky (403 / exit 100): retry.
           for i in 1 2 3; do
-            if sudo apt-get update && sudo apt-get install -y $WAILS_LINUX_DEPS; then
+            if sudo apt-get update && sudo apt-get install -y $WAILS_LINUX_DEPS xvfb xauth xdotool; then
               exit 0
             fi
             echo "apt attempt $i failed; retrying in 15s"
@@ -79,6 +79,7 @@ jobs:
       - name: Test isolated forwarding and the built UI
         if: runner.os == 'Linux'
         run: |
+          tests/linux/startup.sh /tmp/netpilot
           if [[ ! -c /dev/net/tun ]] || ! unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             echo "::warning::The runner does not support isolated TUN tests. See tests/linux/README.md."
             exit 0

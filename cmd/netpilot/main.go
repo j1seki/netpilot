@@ -279,7 +279,7 @@ func main() {
 	// The updater belongs to the desktop app: CLI test runs and the headless
 	// daemon must not check GitHub or send notifications.
 	go service.updateLoop(ctx)
-	prepareLinuxTrayEnvironment()
+	trayReady := prepareLinuxTrayEnvironment()
 
 	distFS, err := fs.Sub(frontend.DistFS, "dist")
 	var assetHandler http.Handler
@@ -306,7 +306,7 @@ func main() {
 	app.OnShutdown(stopForwarding)
 	service.SetUpdateQuitFunc(app.Quit)
 
-	mainWin := app.Window.NewWithOptions(desktopWindowOptions(*startHidden && isLinuxTrayHostAvailable()))
+	mainWin := app.Window.NewWithOptions(desktopWindowOptions(*startHidden && trayReady && isLinuxTrayHostAvailable()))
 	service.desktopTests.send = mainWin.ExecJS
 	service.copyText = app.Clipboard.SetText
 	service.promptReportPath = func(filename string) (string, error) {
@@ -332,16 +332,33 @@ func main() {
 		}
 		// Minimize to system tray (or task bar if Linux DE has no StatusNotifierWatcher at all)
 		event.Cancel()
-		if isLinuxTrayHostAvailable() {
+		if trayReady && isLinuxTrayHostAvailable() {
 			mainWin.Hide()
 		} else {
 			mainWin.Minimise()
 		}
 	})
 
-	// Initialize System Tray (combining NetPilot controls + all original net-merge tray options)
+	if trayReady {
+		setupDesktopTray(ctx, app, service, showMainWindow)
+	}
+	if err := app.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "application run error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func setupDesktopTray(ctx context.Context, app *application.App, service *NetPilotService, showMainWindow func()) {
+	netmergeCtrl, modeCtrl := service.netmergeCtrl, service.modeCtrl
 	sysTray := app.SystemTray.New()
-	sysTray.SetIcon(icon.PNG(netmergeCtrl.IsActive()))
+	var iconActive atomic.Bool
+	iconActive.Store(netmergeCtrl.IsActive())
+	sysTray.SetIcon(icon.PNG(iconActive.Load()))
+	refreshIcon := func(active bool) {
+		if iconActive.Swap(active) != active {
+			sysTray.SetIcon(icon.PNG(active))
+		}
+	}
 	sysTray.SetLabel("NetPilot")
 	sysTray.SetTooltip("NetPilot — Multi-Adapter Network Control Center")
 
@@ -424,7 +441,7 @@ func main() {
 		} else {
 			toggleItem.SetLabel("Start Net-Merge")
 		}
-		sysTray.SetIcon(icon.PNG(active))
+		refreshIcon(active)
 		trayMenu.Update()
 	})
 
@@ -517,7 +534,7 @@ func main() {
 			}
 			verItem.SetLabel(engineLabel)
 
-			sysTray.SetIcon(icon.PNG(active))
+			refreshIcon(active)
 			toggleItem.SetEnabled(liveMode)
 			if active {
 				toggleItem.SetLabel("Stop Net-Merge")
@@ -580,7 +597,7 @@ func main() {
 			totalMbps := (totalDown + totalUp) * 8 / 1e6
 			if active {
 				modeTag := "Speed"
-				if cfg.RoutingMode == "backup" {
+				if st.RoutingMode == "backup" {
 					modeTag = "Backup"
 				}
 				statusItem.SetLabel(fmt.Sprintf("Merging %d adapters (%s) — %.1f Mbps", upCount, modeTag, totalMbps))
@@ -590,11 +607,6 @@ func main() {
 			trayMenu.Update()
 		}
 	}()
-
-	if err := app.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "application run error: %v\n", err)
-		os.Exit(1)
-	}
 }
 
 func desktopWindowOptions(hidden bool) application.WebviewWindowOptions {

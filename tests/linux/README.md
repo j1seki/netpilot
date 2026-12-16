@@ -9,11 +9,16 @@ for GTK 3 and WebKitGTK 4.1. Use the Go version in `go.mod` and a current Node L
 (cd frontend && npm ci && npm run build && npx playwright install chromium)
 go run scripts/bundle-net-merge.go linux "$(go env GOARCH)" "$(cat internal/netmerge/VERSION)"
 go build -tags gtk3 -o ./dist/netpilot-test ./cmd/netpilot
+tests/linux/startup.sh ./dist/netpilot-test
 tests/linux/routing.sh ./dist/netpilot-test
 tests/linux/routing.sh ./dist/netpilot-test --ui
 ```
 
-Each run starts a fresh NetPilot daemon in Live mode with a temporary home.
+The startup check uses Xvfb, xauth and xdotool. It opens the native desktop in
+Dry-Run with a temporary home and checks that sign-in leaves a visible window
+when the system tray cannot connect to the session bus.
+
+Each routing run starts a fresh NetPilot daemon in Live mode with a temporary home.
 Two virtual uplinks lead to an isolated HTTP and DNS server. The test namespace
 has no path to the host network or public internet. The tests compare routes
 before startup and after shutdown. Allow the script to exit so it can remove the

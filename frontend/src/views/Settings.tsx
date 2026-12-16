@@ -5,6 +5,7 @@ import {
   BrandingInfo,
   ConfigBundle,
   CapabilityReport,
+  engineVersionLabel,
   NetMergeBinaryInfo,
   NetMergeEngineSource,
 } from '../api/wails';
@@ -427,7 +428,7 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             <div><strong style={{ color: 'var(--text-primary)' }}>Application:</strong> {branding?.name} v{branding?.version}</div>
             <div><strong style={{ color: 'var(--text-primary)' }}>Bundle ID:</strong> <span className="font-mono">{branding?.id}</span></div>
-            <div><strong style={{ color: 'var(--text-primary)' }}>Embedded Engine:</strong> <span className="font-mono">net-merge + net-merge-tray</span></div>
+            <div><strong style={{ color: 'var(--text-primary)' }}>Engine:</strong> <span className="font-mono">{engineVersionLabel(telemetry.status)}</span></div>
           </div>
           {capReport && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
