@@ -55,7 +55,7 @@ type PortResult struct {
 }
 
 var (
-	pingTimeRe = regexp.MustCompile(`(?i)time[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms`)
+	pingTimeRe = regexp.MustCompile(`(?i)time[=<]\s*([0-9]+(?:[.,][0-9]+)?)\s*ms`)
 	hostRe     = regexp.MustCompile(`^[A-Za-z0-9_.:\[\]-]+$`)
 )
 
@@ -68,6 +68,16 @@ func ValidateHost(host string) (string, error) {
 	}
 	if strings.HasPrefix(host, "-") || !hostRe.MatchString(host) {
 		return "", fmt.Errorf("invalid host %q: use a hostname or IP address", host)
+	}
+	if strings.ContainsAny(host, ":[]") {
+		literal := host
+		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+			literal = host[1 : len(host)-1]
+		}
+		if net.ParseIP(literal) == nil {
+			return "", fmt.Errorf("invalid host %q: use a hostname or IP address without a port", host)
+		}
+		return literal, nil
 	}
 	return host, nil
 }
@@ -113,22 +123,23 @@ func Ping(ctx context.Context, host string, count int, timeout time.Duration) Pi
 
 	cmdName := "ping"
 	var args []string
-	timeoutSec := strconv.Itoa(int(timeout / time.Second))
-	if timeoutSec == "0" {
-		timeoutSec = "1"
-	}
+	timeoutMs := strconv.Itoa(int(max(1, timeout.Milliseconds())))
 	switch runtime.GOOS {
 	case "windows":
-		args = []string{"-n", strconv.Itoa(count), "-w", strconv.Itoa(int(timeout / time.Millisecond))}
+		args = []string{"-n", strconv.Itoa(count), "-w", timeoutMs}
 	case "darwin":
-		args = []string{"-n", "-c", strconv.Itoa(count), "-W", timeoutSec + "000"}
+		if ip := net.ParseIP(clean); ip != nil && ip.To4() == nil {
+			cmdName = "ping6"
+		}
+		args = []string{"-n", "-c", strconv.Itoa(count), "-W", timeoutMs}
 	default:
-		args = []string{"-n", "-c", strconv.Itoa(count), "-W", timeoutSec}
+		args = []string{"-n", "-c", strconv.Itoa(count), "-W", strconv.FormatFloat(timeout.Seconds(), 'f', -1, 64)}
 	}
 	args = append(args, clean)
 
-	// Give the command enough time for every probe plus process startup.
-	runner := &execx.ExecRunner{Timeout: time.Duration(count)*timeout + 5*time.Second}
+	// Most ping implementations space probes one second apart even when
+	// the user chose a shorter per-reply timeout.
+	runner := &execx.ExecRunner{Timeout: time.Duration(count)*max(timeout, time.Second) + 5*time.Second}
 	start := time.Now()
 	out := runner.Run(ctx, cmdName, args...)
 	res.DurationMs = float64(time.Since(start).Microseconds()) / 1000.0
@@ -136,7 +147,6 @@ func Ping(ctx context.Context, host string, count int, timeout time.Duration) Pi
 	var samples []float64
 	res.Received, samples = ParsePingOutput(res.Output, count)
 	if len(samples) > 0 {
-		res.Received = len(samples)
 		sum := 0.0
 		res.MinMs = samples[0]
 		res.MaxMs = samples[0]
@@ -172,24 +182,27 @@ func Ping(ctx context.Context, host string, count int, timeout time.Duration) Pi
 // ParsePingOutput extracts every RTT sample from Linux, macOS or Windows ping
 // output. It is exported so the parser can be tested without sending packets.
 func ParsePingOutput(output string, sent int) (received int, samples []float64) {
+	if sent <= 0 {
+		return 0, nil
+	}
 	for _, m := range pingTimeRe.FindAllStringSubmatch(output, -1) {
-		v, err := strconv.ParseFloat(m[1], 64)
+		v, err := strconv.ParseFloat(strings.Replace(m[1], ",", ".", 1), 64)
 		if err == nil {
 			samples = append(samples, v)
+			if len(samples) == sent {
+				break
+			}
 		}
 	}
-	received = len(samples)
-	if received > sent {
-		received = sent
-	}
-	return received, samples
+	return len(samples), samples
 }
 
 // LookupDNS resolves host for the requested record type (A, AAAA, CNAME, MX, NS,
 // TXT, PTR or ALL). Records are deduplicated and sorted for stable output.
-func LookupDNS(ctx context.Context, host, recordType string) DNSResult {
+func LookupDNS(ctx context.Context, host, recordType string) (res DNSResult) {
 	clean, err := ValidateHost(host)
-	res := DNSResult{Host: host, Type: strings.ToUpper(strings.TrimSpace(recordType))}
+	// Records must encode as an array even when validation fails.
+	res = DNSResult{Host: host, Type: strings.ToUpper(strings.TrimSpace(recordType)), Records: []string{}}
 	if res.Type == "" {
 		res.Type = "A"
 	}
@@ -198,7 +211,6 @@ func LookupDNS(ctx context.Context, host, recordType string) DNSResult {
 		return res
 	}
 	res.Host = clean
-	clean = strings.Trim(clean, "[]")
 	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 8*time.Second {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 8*time.Second)
@@ -273,7 +285,8 @@ func LookupDNS(ctx context.Context, host, recordType string) DNSResult {
 	}
 
 	if res.Type == "ALL" || res.Type == "ANY" {
-		if ips, e := net.DefaultResolver.LookupIPAddr(ctx, clean); e == nil {
+		ips, lookupErr := net.DefaultResolver.LookupIPAddr(ctx, clean)
+		if lookupErr == nil {
 			for _, ip := range ips {
 				add(ip.IP.String())
 			}
@@ -281,15 +294,15 @@ func LookupDNS(ctx context.Context, host, recordType string) DNSResult {
 		for _, kind := range []string{"CNAME", "MX", "NS", "TXT"} {
 			_ = lookupType(kind)
 		}
+		if len(res.Records) == 0 && lookupErr != nil {
+			res.Error = lookupErr.Error()
+		}
 	} else if err := lookupType(res.Type); err != nil {
 		res.Error = err.Error()
 	}
 
 	sort.Strings(res.Records)
 	res.Records = dedupe(res.Records)
-	if res.Records == nil {
-		res.Records = []string{}
-	}
 	return res
 }
 
@@ -324,8 +337,7 @@ func CheckPort(ctx context.Context, host string, port int, timeout time.Duration
 	if timeout > 30*time.Second {
 		timeout = 30 * time.Second
 	}
-	dialHost := strings.Trim(clean, "[]")
-	addr := net.JoinHostPort(dialHost, strconv.Itoa(port))
+	addr := net.JoinHostPort(clean, strconv.Itoa(port))
 	d := net.Dialer{Timeout: timeout}
 	start := time.Now()
 	conn, dialErr := d.DialContext(ctx, "tcp", addr)
@@ -375,7 +387,10 @@ func WakeOnLAN(mac net.HardwareAddr, broadcast string, port int) error {
 	if err != nil {
 		return err
 	}
-	if port <= 0 || port > 65535 {
+	if port < 0 || port > 65535 {
+		return errors.New("Wake-on-LAN port must be between 1 and 65535")
+	}
+	if port == 0 {
 		port = 9
 	}
 	broadcast = strings.TrimSpace(broadcast)
@@ -383,8 +398,8 @@ func WakeOnLAN(mac net.HardwareAddr, broadcast string, port int) error {
 		broadcast = "255.255.255.255"
 	}
 	ip := net.ParseIP(strings.Trim(broadcast, "[]"))
-	if ip == nil {
-		return fmt.Errorf("invalid broadcast address %q", broadcast)
+	if ip.To4() == nil {
+		return fmt.Errorf("invalid IPv4 broadcast address %q", broadcast)
 	}
 	conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: ip, Port: port})
 	if err != nil {

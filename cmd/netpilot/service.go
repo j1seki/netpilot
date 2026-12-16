@@ -1421,7 +1421,7 @@ func (s *NetPilotService) PingHost(host string, count int, timeoutMs int) nettoo
 	if count > 20 {
 		count = 20
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(count)*timeout+10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(count)*max(timeout, time.Second)+10*time.Second)
 	defer cancel()
 	return nettools.Ping(ctx, host, count, timeout)
 }

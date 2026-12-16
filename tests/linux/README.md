@@ -1,7 +1,7 @@
 # NetPilot integration tests on Linux
 
 Run from the project root as your regular user. The tests need unprivileged user
-and network namespaces, a working `/dev/net/tun`, iproute2, util-linux, curl and
+and network namespaces, a working `/dev/net/tun`, iproute2, iputils-ping, util-linux, curl and
 Python 3. Building the GTK 3 desktop app also requires the development headers
 for GTK 3 and WebKitGTK 4.1. Use the Go version in `go.mod` and a current Node LTS.
 
@@ -25,7 +25,7 @@ benchmark. It does not require a browser.
 The `--ui` run serves the built frontend to Chromium with the desktop origin
 forwarded to the daemon. It exercises settings and routing through the UI and
 checks the actual source IP seen by the test server. It also checks Mobile
-profiles, Inspect, diagnostics, MCP over loopback and TLS, and Dry-Run controls.
+profiles, Inspect, network tools, diagnostics, MCP over loopback and TLS, and Dry-Run controls.
 Use a native desktop build separately to check platform dialogs, tray behaviour
 and system notifications. The isolated tests cannot verify a physical phone or
 a public release feed.

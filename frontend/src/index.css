@@ -836,3 +836,14 @@ button:disabled {
 .rule-editor select { text-overflow: ellipsis; }
 .rule-editor-dialog .rule-editor { margin: 0; }
 .rule-match { min-width: 13ch; max-width: 32ch; overflow-wrap: anywhere; white-space: normal; }
+
+.tools-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.tools-page .card { min-width: 0; overflow-wrap: anywhere; }
+.tools-page .card-title { flex-wrap: wrap; gap: 6px; }
+.tool-inputs, .wol-inputs { display: flex; gap: 8px; margin-bottom: 10px; }
+.tool-inputs { flex-wrap: wrap; }
+.wol-inputs { flex-direction: column; }
+.tools-page input { min-width: 0; }
+@media (max-width: 900px) {
+  .tools-page .grid-2 { grid-template-columns: minmax(0, 1fr); }
+}

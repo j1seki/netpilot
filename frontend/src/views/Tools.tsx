@@ -1,5 +1,5 @@
 import type { LiveViewProps } from '../api/telemetry';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   api,
   DNSResult,
@@ -23,12 +23,16 @@ import {
 const RECORD_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'TXT', 'PTR', 'ALL'];
 const PING_COUNTS = [1, 4, 8, 12, 20];
 
+function elapsed(ms: number) {
+  return ms < 0.1 ? '<0.1 ms' : `${ms.toFixed(1)} ms`;
+}
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
 export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
-  const { interfaces, refresh } = telemetry;
+  const { interfaces, refresh, dryRun, error: telemetryError } = telemetry;
   const [labelBusy, setLabelBusy] = useState('');
   const [labelDraft, setLabelDraft] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState('');
@@ -46,23 +50,34 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
   const [dnsBusy, setDnsBusy] = useState(false);
 
   const [portHost, setPortHost] = useState('1.1.1.1');
-  const [port, setPort] = useState(443);
+  const [port, setPort] = useState('443');
   const [portTimeout, setPortTimeout] = useState(3000);
   const [portResult, setPortResult] = useState<PortResult | null>(null);
   const [portBusy, setPortBusy] = useState(false);
 
   const [wolMac, setWolMac] = useState('');
   const [wolBroadcast, setWolBroadcast] = useState('255.255.255.255');
-  const [wolPort, setWolPort] = useState(9);
+  const [wolPort, setWolPort] = useState('9');
   const [wolBusy, setWolBusy] = useState(false);
+
+  useEffect(() => {
+    if (!successMsg) return;
+    const timer = setTimeout(() => setSuccessMsg(''), 4000);
+    return () => clearTimeout(timer);
+  }, [successMsg]);
 
   const flash = (msg: string) => {
     setErrorMsg('');
     setSuccessMsg(msg);
-    setTimeout(() => setSuccessMsg(''), 4000);
   };
 
+  const validPort = (value: string) => Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 65535;
+  const blockedWol = !!telemetryError || dryRun || wolBusy || !wolMac.trim() || !validPort(wolPort);
+
   const runPing = async () => {
+    if (pingBusy || !pingHost.trim()) return;
+    setErrorMsg('');
+    setSuccessMsg('');
     setPingBusy(true);
     setPingResult(null);
     try {
@@ -75,6 +90,9 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
   };
 
   const runDns = async () => {
+    if (dnsBusy || !dnsHost.trim()) return;
+    setErrorMsg('');
+    setSuccessMsg('');
     setDnsBusy(true);
     setDnsResult(null);
     try {
@@ -87,10 +105,13 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
   };
 
   const runPort = async () => {
+    if (portBusy || !portHost.trim() || !validPort(port)) return;
+    setErrorMsg('');
+    setSuccessMsg('');
     setPortBusy(true);
     setPortResult(null);
     try {
-      setPortResult(await api.checkTcpPort(portHost.trim(), port, portTimeout));
+      setPortResult(await api.checkTcpPort(portHost.trim(), Number(port), portTimeout));
     } catch (err) {
       setErrorMsg(`Port check failed: ${errorText(err)}`);
     } finally {
@@ -99,9 +120,12 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
   };
 
   const runWol = async () => {
+    if (blockedWol) return;
+    setErrorMsg('');
+    setSuccessMsg('');
     setWolBusy(true);
     try {
-      await api.wakeOnLan(wolMac.trim(), wolBroadcast.trim(), wolPort);
+      await api.wakeOnLan(wolMac.trim(), wolBroadcast.trim(), Number(wolPort));
       flash(`Magic packet sent to ${wolMac.trim()}`);
     } catch (err) {
       setErrorMsg(`Wake-on-LAN failed: ${errorText(err)}`);
@@ -112,6 +136,8 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
 
   const saveLabel = async (name: string, clear = false) => {
     if (labelBusy || (!clear && labelDraft[name] == null)) return;
+    setErrorMsg('');
+    setSuccessMsg('');
     setLabelBusy(name);
     try {
       const value = clear ? '' : labelDraft[name].trim();
@@ -135,9 +161,9 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
     ms <= 0 ? 'var(--text-muted)' : ms < 50 ? 'var(--text-success)' : ms < 150 ? 'var(--text-warning)' : 'var(--text-danger)';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+    <div className="tools-page">
       {errorMsg && (
-        <div style={{
+        <div role="alert" style={{
           padding: '9px 12px',
           borderRadius: '7px',
           background: 'rgba(244, 63, 94, 0.12)',
@@ -154,7 +180,7 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
       )}
 
       {successMsg && (
-        <div style={{
+        <div role="status" style={{
           padding: '9px 12px',
           borderRadius: '7px',
           background: 'rgba(16, 185, 129, 0.12)',
@@ -180,52 +206,53 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
             </div>
             {pingResult && (
               <span className={`status-pill ${pingResult.received > 0 && !pingResult.error ? 'pass' : 'fail'}`}>
-                {pingResult.received}/{pingResult.sent} replies
+                {pingResult.received}/{pingResult.sent} {pingResult.sent === 1 ? 'reply' : 'replies'}
               </span>
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+          <form className="tool-inputs" aria-label="Ping"
+            onChange={() => setPingResult(null)} onSubmit={e => { e.preventDefault(); void runPing(); }}>
             <input
               type="text"
+              aria-label="Ping host" disabled={pingBusy}
               value={pingHost}
               onChange={e => setPingHost(e.target.value)}
               placeholder="hostname or IP"
               style={{ flex: '1 1 150px' }}
-              onKeyDown={e => { if (e.key === 'Enter') runPing(); }}
             />
-            <select value={pingCount} onChange={e => setPingCount(Number(e.target.value))}>
-              {PING_COUNTS.map(c => <option key={c} value={c}>{c} probes</option>)}
+            <select aria-label="Ping count" disabled={pingBusy} value={pingCount} onChange={e => setPingCount(Number(e.target.value))}>
+              {PING_COUNTS.map(c => <option key={c} value={c}>{c} {c === 1 ? 'probe' : 'probes'}</option>)}
             </select>
-            <select value={pingTimeout} onChange={e => setPingTimeout(Number(e.target.value))}>
+            <select aria-label="Ping timeout" disabled={pingBusy} value={pingTimeout} onChange={e => setPingTimeout(Number(e.target.value))}>
               <option value={500}>0.5s timeout</option>
               <option value={1000}>1s timeout</option>
               <option value={2000}>2s timeout</option>
               <option value={5000}>5s timeout</option>
             </select>
-            <button className="btn btn-primary btn-sm" onClick={runPing} disabled={pingBusy || !pingHost.trim()}>
+            <button className="btn btn-primary btn-sm" type="submit" disabled={pingBusy || !pingHost.trim()}>
               {pingBusy ? 'Pinging...' : 'Ping'}
             </button>
-          </div>
+          </form>
 
           {pingResult && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {pingResult.error && (
                 <div style={{ color: 'var(--text-danger)', fontSize: '11.5px' }}>{pingResult.error}</div>
               )}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
+              {!pingResult.error && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '8px' }}>
                 {[
                   { label: 'Loss', value: `${pingResult.packetLoss.toFixed(0)}%`, color: pingResult.packetLoss > 0 ? 'var(--text-danger)' : 'var(--text-success)' },
-                  { label: 'Min', value: `${pingResult.minMs.toFixed(1)} ms`, color: latencyColor(pingResult.minMs) },
-                  { label: 'Avg', value: `${pingResult.avgMs.toFixed(1)} ms`, color: latencyColor(pingResult.avgMs) },
-                  { label: 'Max', value: `${pingResult.maxMs.toFixed(1)} ms`, color: latencyColor(pingResult.maxMs) },
+                  { label: 'Min', value: pingResult.received ? elapsed(pingResult.minMs) : '—', color: latencyColor(pingResult.minMs) },
+                  { label: 'Avg', value: pingResult.received ? elapsed(pingResult.avgMs) : '—', color: latencyColor(pingResult.avgMs) },
+                  { label: 'Max', value: pingResult.received ? elapsed(pingResult.maxMs) : '—', color: latencyColor(pingResult.maxMs) },
                 ].map(item => (
                   <div key={item.label} style={{ backgroundColor: 'var(--bg-inset)', padding: '6px 8px', borderRadius: '4px' }}>
                     <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{item.label}</div>
                     <div className="font-mono" style={{ fontSize: '13px', fontWeight: 700, color: item.color }}>{item.value}</div>
                   </div>
                 ))}
-              </div>
+              </div>}
               {pingResult.output && (
                 <details>
                   <summary style={{ cursor: 'pointer', fontSize: '11px', color: 'var(--text-muted)' }}>Raw output</summary>
@@ -254,26 +281,27 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
               <span>DNS Lookup</span>
             </div>
             {dnsResult && !dnsResult.error && (
-              <span className="status-pill pass">{dnsResult.records.length} records · {dnsResult.durationMs.toFixed(0)} ms</span>
+              <span className="status-pill pass">{dnsResult.records.length} {dnsResult.records.length === 1 ? 'record' : 'records'} · {elapsed(dnsResult.durationMs)}</span>
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+          <form className="tool-inputs" aria-label="DNS lookup"
+            onChange={() => setDnsResult(null)} onSubmit={e => { e.preventDefault(); void runDns(); }}>
             <input
               type="text"
+              aria-label="DNS host" disabled={dnsBusy}
               value={dnsHost}
               onChange={e => setDnsHost(e.target.value)}
               placeholder="hostname or IP"
               style={{ flex: '1 1 150px' }}
-              onKeyDown={e => { if (e.key === 'Enter') runDns(); }}
             />
-            <select value={dnsType} onChange={e => setDnsType(e.target.value)}>
+            <select aria-label="DNS record type" disabled={dnsBusy} value={dnsType} onChange={e => setDnsType(e.target.value)}>
               {RECORD_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
             </select>
-            <button className="btn btn-primary btn-sm" onClick={runDns} disabled={dnsBusy || !dnsHost.trim()}>
+            <button className="btn btn-primary btn-sm" type="submit" disabled={dnsBusy || !dnsHost.trim()}>
               {dnsBusy ? 'Resolving...' : 'Resolve'}
             </button>
-          </div>
+          </form>
 
           {dnsResult && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
@@ -309,46 +337,47 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
             </div>
             {portResult && (
               <span className={`status-pill ${portResult.open ? 'pass' : 'fail'}`}>
-                {portResult.open ? 'OPEN' : 'CLOSED'}
+                {portResult.open ? 'OPEN' : 'UNREACHABLE'}
               </span>
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+          <form className="tool-inputs" aria-label="TCP port check"
+            onChange={() => setPortResult(null)} onSubmit={e => { e.preventDefault(); void runPort(); }}>
             <input
               type="text"
+              aria-label="TCP host" disabled={portBusy}
               value={portHost}
               onChange={e => setPortHost(e.target.value)}
               placeholder="hostname or IP"
               style={{ flex: '1 1 150px' }}
-              onKeyDown={e => { if (e.key === 'Enter') runPort(); }}
             />
             <input
               type="number"
               min={1}
               max={65535}
+              aria-label="TCP port" disabled={portBusy}
               value={port}
-              onChange={e => setPort(Number(e.target.value))}
+              onChange={e => setPort(e.target.value)}
               style={{ width: '90px' }}
-              aria-label="port"
             />
-            <select value={portTimeout} onChange={e => setPortTimeout(Number(e.target.value))}>
+            <select aria-label="TCP timeout" disabled={portBusy} value={portTimeout} onChange={e => setPortTimeout(Number(e.target.value))}>
               <option value={1000}>1s timeout</option>
               <option value={3000}>3s timeout</option>
               <option value={10000}>10s timeout</option>
             </select>
-            <button className="btn btn-primary btn-sm" onClick={runPort} disabled={portBusy || !portHost.trim()}>
+            <button className="btn btn-primary btn-sm" type="submit" disabled={portBusy || !portHost.trim() || !validPort(port)}>
               {portBusy ? 'Checking...' : 'Check'}
             </button>
-          </div>
+          </form>
 
           {portResult && (
             <div style={{ fontSize: '11.5px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: portResult.open ? 'var(--text-success)' : 'var(--text-danger)' }}>
                 {portResult.open ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
                 <span>
-                  {portHost}:{port} is {portResult.open ? 'open' : 'closed or filtered'}
-                  {portResult.open ? ` · handshake ${portResult.latencyMs.toFixed(1)} ms` : ''}
+                  {portResult.host.includes(':') && !portResult.host.startsWith('[') ? `[${portResult.host}]` : portResult.host}:{portResult.port} is {portResult.open ? 'open' : 'unreachable'}
+                  {portResult.open ? ` · handshake ${elapsed(portResult.latencyMs)}` : ''}
                 </span>
               </div>
               {portResult.error && <div className="font-mono" style={{ color: 'var(--text-muted)', fontSize: '10.5px', wordBreak: 'break-all' }}>{portResult.error}</div>}
@@ -366,10 +395,11 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
             <span className="status-pill warn">MAGIC PACKET</span>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '10px' }}>
+          <div className="wol-inputs">
             <div style={{ display: 'flex', gap: '8px' }}>
               <input
                 type="text"
+                aria-label="Target MAC address" disabled={wolBusy}
                 value={wolMac}
                 onChange={e => setWolMac(e.target.value)}
                 placeholder="MAC address (00:11:22:33:44:55)"
@@ -379,26 +409,28 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
                 type="number"
                 min={1}
                 max={65535}
+                aria-label="Wake-on-LAN port" disabled={wolBusy}
                 value={wolPort}
-                onChange={e => setWolPort(Number(e.target.value))}
+                onChange={e => setWolPort(e.target.value)}
                 style={{ width: '80px' }}
-                aria-label="Wake-on-LAN port"
               />
             </div>
             <div style={{ display: 'flex', gap: '8px' }}>
               <input
                 type="text"
+                aria-label="Wake-on-LAN broadcast address" disabled={wolBusy}
                 value={wolBroadcast}
                 onChange={e => setWolBroadcast(e.target.value)}
                 placeholder="Broadcast address (255.255.255.255)"
                 style={{ flex: 1 }}
               />
-              <button className="btn btn-primary btn-sm" onClick={runWol} disabled={wolBusy || !wolMac.trim()}>
+              <button className="btn btn-primary btn-sm" onClick={runWol} disabled={blockedWol}>
                 {wolBusy ? 'Sending...' : 'Send'}
               </button>
             </div>
           </div>
           <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+            {dryRun && <strong>Switch to Live Mode in Settings to send a packet. </strong>}
             Wake-on-LAN must be enabled in the target machine's BIOS/UEFI and adapter settings. Use a subnet-directed
             broadcast address (for example 192.168.1.255) when the target is on another VLAN.
           </p>
@@ -423,7 +455,7 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
           unchanged for routing rules and the net-merge engine.
         </p>
 
-        <table className="data-table">
+        <div style={{ overflowX: 'auto' }}><table className="data-table">
           <thead>
             <tr>
               <th>Adapter</th>
@@ -492,7 +524,7 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
               ))
             )}
           </tbody>
-        </table>
+        </table></div>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '10.5px', color: 'var(--text-muted)' }}>

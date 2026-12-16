@@ -212,6 +212,55 @@ async function exercise(page, base) {
   await change(() => click('Stop Net-Merge'), s => !s.isRunning);
   console.log('PASS  Per-process routing, Inspect, quota reset and edits across both views');
 
+  await click('Tools');
+  await label('DNS host').fill('bad name');
+  await click('Resolve');
+  await page.getByText(/invalid host/).waitFor();
+  await label('DNS host').fill('localhost');
+  await click('Resolve');
+  await page.locator('.tools-page').getByText('127.0.0.1', { exact: true }).first().waitFor();
+  await label('Ping host').fill('127.0.0.1');
+  await label('Ping count').selectOption('1');
+  await label('Ping timeout').selectOption('500');
+  await click('Ping');
+  await page.getByText('1/1 reply').waitFor();
+  await label('TCP host').fill('198.51.100.8');
+  await label('TCP port').fill('8000');
+  await click('Check');
+  await page.getByText(/198.51.100.8:8000 is open/).waitFor();
+  await label('TCP port').fill('0');
+  assert(await button('Check').isDisabled());
+  assert.equal(await page.getByText(/is open/).count(), 0);
+  await label('TCP port').fill('1');
+  await click('Check');
+  await page.getByText(/198.51.100.8:1 is unreachable/).waitFor();
+
+  const listener = require('node:dgram').createSocket('udp4');
+  await new Promise(resolve => listener.bind(0, '127.0.0.1', resolve));
+  try {
+    const mac = '02:11:22:33:44:55';
+    await label('Target MAC address').fill(mac);
+    await label('Wake-on-LAN broadcast address').fill('127.0.0.1');
+    await label('Wake-on-LAN port').fill(String(listener.address().port));
+    let packet;
+    listener.once('message', bytes => { packet = bytes; });
+    await click('Send');
+    await until(() => packet);
+    assert.equal(packet.toString('hex'), 'ff'.repeat(6) + mac.replaceAll(':', '').repeat(16));
+  } finally {
+    listener.close();
+  }
+
+  await label('Friendly name for link1').fill('Home Fiber');
+  await click('Save friendly name for link1');
+  await page.locator('.tools-page').getByText('Home Fiber', { exact: true }).waitFor();
+  await click('Simple');
+  await page.locator('.simple-adapters').getByText('Home Fiber', { exact: true }).waitFor();
+  await click('Advanced');
+  await click('Clear friendly name for link1');
+  await until(async () => await label('Friendly name for link1').inputValue() === '');
+  console.log('PASS  Invalid DNS recovery, ICMP, TCP, loopback Wake-on-LAN and adapter labels');
+
   await click('Diagnostics');
   await page.getByText('Mobile link test (optional)', { exact: true }).click();
   await label('Hotspot adapter').selectOption('link2');
@@ -271,6 +320,8 @@ async function exercise(page, base) {
   await click('Settings');
   await click('Dry-Run Inspection');
   await page.locator('.app-brand-status').getByText('Dry-Run').waitFor();
+  await click('Tools');
+  assert(await button('Send').isDisabled());
   await click('Net-Merge');
   for (const name of ['Start Net-Merge', 'Start SOCKS5', 'Emergency Route Cleanup']) {
     assert(await button(name).isDisabled(), name);

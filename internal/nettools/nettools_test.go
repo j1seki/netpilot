@@ -3,7 +3,6 @@ package nettools
 import (
 	"context"
 	"net"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +15,7 @@ func TestValidateHost(t *testing.T) {
 			t.Errorf("ValidateHost(%q) = %v, want nil", h, err)
 		}
 	}
-	invalid := []string{"", "   ", "-f", "--help", "example.com; rm -rf /", "a b", "http://example.com"}
+	invalid := []string{"", "   ", "-f", "--help", "example.com; rm -rf /", "a b", "http://example.com", "localhost:8000", "[::1", "[::1]:9", "[-c]"}
 	for _, h := range invalid {
 		if _, err := ValidateHost(h); err == nil {
 			t.Errorf("ValidateHost(%q) = nil, want error", h)
@@ -45,6 +44,10 @@ func TestParsePingOutput(t *testing.T) {
 	received, samples = ParsePingOutput("Request timed out.", 3)
 	if received != 0 || len(samples) != 0 {
 		t.Fatalf("timeout parse = %d %v", received, samples)
+	}
+	received, samples = ParsePingOutput("time=0,35 ms\ntime=10 ms (DUP!)", 1)
+	if received != 1 || len(samples) != 1 || samples[0] != 0.35 {
+		t.Fatalf("decimal comma and duplicate reply = %d %v", received, samples)
 	}
 }
 
@@ -120,6 +123,25 @@ func TestCheckPortAgainstLocalListener(t *testing.T) {
 	}
 }
 
+func TestLookupDNSValidationHasEmptyRecordList(t *testing.T) {
+	for _, host := range []string{"", "bad name", "host:80"} {
+		res := LookupDNS(context.Background(), host, "A")
+		if res.Error == "" || res.Records == nil || len(res.Records) != 0 {
+			t.Errorf("invalid host returned %+v", res)
+		}
+	}
+}
+
+func TestWakeOnLANRejectsInvalidDestination(t *testing.T) {
+	mac, _ := ParseMAC("00:11:22:33:44:55")
+	if err := WakeOnLAN(mac, "127.0.0.1", 65536); err == nil {
+		t.Fatal("out-of-range port silently replaced")
+	}
+	if err := WakeOnLAN(mac, "::1", 9); err == nil {
+		t.Fatal("accepted IPv6 as an IPv4 broadcast address")
+	}
+}
+
 func TestLookupDNSLocalhost(t *testing.T) {
 	res := LookupDNS(context.Background(), "localhost", "A")
 	if res.Error != "" {
@@ -131,8 +153,8 @@ func TestLookupDNSLocalhost(t *testing.T) {
 			found = true
 		}
 	}
-	if !found && len(res.Records) == 0 {
-		t.Logf("no localhost records returned (resolver configuration): %+v", res)
+	if !found {
+		t.Fatalf("missing loopback record: %+v", res)
 	}
 
 	if res := LookupDNS(context.Background(), "localhost", "BOGUS"); res.Error == "" {
@@ -163,5 +185,4 @@ func TestClampTimeout(t *testing.T) {
 	if got := clampTimeout(100, 3*time.Second, 30*time.Second); got != 100*time.Millisecond {
 		t.Fatalf("clampTimeout explicit = %v", got)
 	}
-	_ = strconv.Itoa(0)
 }
