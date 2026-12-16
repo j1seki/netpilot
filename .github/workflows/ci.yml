@@ -83,14 +83,18 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           tests/linux/startup.sh /tmp/netpilot
-          if [[ ! -c /dev/net/tun ]] || ! unshare --user --map-root-user --net --pid --fork --mount-proc true; then
-            echo "::warning::The runner does not support isolated TUN tests. See tests/linux/README.md."
-            exit 0
-          fi
+          test -c /dev/net/tun
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/browsers"
           (cd frontend && npx playwright install --with-deps chromium)
-          tests/linux/routing.sh /tmp/netpilot --ping
-          tests/linux/routing.sh /tmp/netpilot
-          tests/linux/routing.sh /tmp/netpilot --ui
+          run=()
+          if ! unshare --user --map-root-user --net --pid --fork --mount-proc true; then
+            # Ubuntu hosted runners can restrict uid_map for unprivileged users.
+            # Keep the network and PID namespaces, and leave host settings alone.
+            run=(sudo -n env "PATH=$PATH" "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH")
+          fi
+          "${run[@]}" tests/linux/routing.sh /tmp/netpilot --ping
+          "${run[@]}" tests/linux/routing.sh /tmp/netpilot
+          "${run[@]}" tests/linux/routing.sh /tmp/netpilot --ui
       - name: Build NetPilot (macOS)
         if: runner.os == 'macOS'
         run: go build -o /tmp/netpilot ./cmd/netpilot
@@ -126,7 +130,7 @@ jobs:
           go test -c -o $driverTest ./tests/windows
           if ($LASTEXITCODE -ne 0) { throw 'Compiling the Wintun test failed' }
           Copy-Item dist/portable/wintun.dll $env:RUNNER_TEMP
-          & $driverTest -test.v -test.run '^TestWindowsWintunDeviceLifecycle$' -test.timeout 1m
+          & $driverTest '-test.v' '-test.run' '^TestWindowsWintunDeviceLifecycle$' '-test.timeout' '1m'
           if ($LASTEXITCODE -ne 0) { throw 'Wintun test failed' }
           ./tests/windows/startup.ps1 dist/portable/netpilot.exe
       - name: Upload Windows portable ZIP

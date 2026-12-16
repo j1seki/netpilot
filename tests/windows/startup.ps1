@@ -13,7 +13,7 @@ try {
     $start.Environment['LOCALAPPDATA'] = "$profileDir\local"
     $start.Environment['APPDATA'] = "$profileDir\roaming"
     $start.Environment['WEBVIEW2_USER_DATA_FOLDER'] = "$profileDir\webview"
-    New-Item -Type Directory "$profileDir\settings", "$profileDir\local\net-merge", "$profileDir\roaming" | Out-Null
+    New-Item -ItemType Directory "$profileDir\settings", "$profileDir\local\net-merge", "$profileDir\roaming" | Out-Null
     '{"autoCheck":false,"channel":"stable"}' | Set-Content "$profileDir\settings\update.json"
     '{"closeAction":"close"}' | Set-Content "$profileDir\local\net-merge\netpilot-netmerge-config.json"
 
