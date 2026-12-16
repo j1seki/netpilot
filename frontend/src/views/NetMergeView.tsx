@@ -71,6 +71,13 @@ export const NetMergeView = ({ active, telemetry }: LiveViewProps) => {
     }
   };
 
+  const handleToggle = () => run('tunnel', () => api.toggleNetMerge(!isRunning), next => {
+    if (isRunning) return next.isRunning ? 'Stop requested. Waiting for the separate engine to close.'
+      : 'Net-Merge stopped. System routing restored.';
+    if (!next.isRunning) throw new Error('The engine exited before it could start routing.');
+    return 'Net-Merge started.';
+  });
+
   const handleSwitchRoutingMode = (mode: 'speed' | 'backup', primary = config?.primaryAdapter || '', secondary = config?.secondaryAdapter || '') =>
     run('mode', () => api.setNetMergeRoutingMode(mode, primary, secondary), next => {
       if (next.modeChangePending) return next.restartForMode
@@ -128,8 +135,7 @@ export const NetMergeView = ({ active, telemetry }: LiveViewProps) => {
         busy={pending === 'tunnel'}
         disabled={liveDisabled}
         statusLabel={!status ? 'Checking status…' : telemetry.error ? 'Status unavailable' : undefined}
-        onToggle={() => void run('tunnel', () => api.toggleNetMerge(!isRunning),
-          next => next.isRunning ? 'Net-Merge started.' : 'Net-Merge stopped. System routing restored.')}
+        onToggle={() => void handleToggle()}
         summary={isRunning
           ? `${status?.routingMode === 'backup' ? status.activeAdapter : 'Speed'} · IPv6 ${status?.v6State || 'auto'} · Uptime ${status?.uptimeSec || 0}s`
           : dryRun ? 'Dry-Run is active. Enable Live Mode in Settings to start routing, change caps or manage startup.'

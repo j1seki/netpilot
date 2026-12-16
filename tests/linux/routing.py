@@ -222,6 +222,9 @@ if __name__ == "__main__":
         sys.exit("Use routing.sh with Python assertions enabled")
     if sys.argv[1] == "gateway":
         Thread(target=resolver, daemon=True).start()
+        for probe in ("1.1.1.1", "8.8.8.8"):
+            listener = ThreadingHTTPServer((probe, 443), Destination)
+            Thread(target=listener.serve_forever, daemon=True).start()
         ThreadingHTTPServer((SERVER, 8000), Destination).serve_forever()
     else:
         before = routes()

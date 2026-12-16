@@ -34,6 +34,10 @@ done
 [[ $(readlink "/proc/$router/ns/net") != $(readlink /proc/self/ns/net) ]]
 gateway ip link set lo up
 gateway ip addr add 198.51.100.8/32 dev lo
+# The separate upstream engine uses fixed TCP probes. Terminate them on
+# the isolated router, which has no physical or Internet-facing interface.
+gateway ip addr add 1.1.1.1/32 dev lo
+gateway ip addr add 8.8.8.8/32 dev lo
 for i in 1 2; do
   ip link add "link$i" type veth peer name "gw$i"
   ip link set "gw$i" netns "$router"

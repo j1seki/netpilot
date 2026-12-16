@@ -7,6 +7,7 @@ for GTK 3 and WebKitGTK 4.1. Use the Go version in `go.mod` and a current Node L
 
 ```sh
 (cd frontend && npm ci && npm run build && npx playwright install chromium)
+go run scripts/bundle-net-merge.go linux "$(go env GOARCH)" "$(cat internal/netmerge/VERSION)"
 go build -tags gtk3 -o ./dist/netpilot-test ./cmd/netpilot
 tests/linux/routing.sh ./dist/netpilot-test
 tests/linux/routing.sh ./dist/netpilot-test --ui
@@ -25,7 +26,12 @@ benchmark. It does not require a browser.
 The `--ui` run serves the built frontend to Chromium with the desktop origin
 forwarded to the daemon. It exercises settings and routing through the UI and
 checks the actual source IP seen by the test server. It also checks Mobile
-profiles, Inspect, network tools, diagnostics, MCP over loopback and TLS, and Dry-Run controls.
+profiles, Inspect, network tools, configuration previews and imports, Metrics CSV,
+notifications, diagnostics, MCP over loopback and TLS, and Dry-Run controls.
+With the optional engine bundled, it starts a separate upstream process, checks
+the running version and both links, stops it and selects the NetPilot engine again.
+The isolated gateway accepts the upstream engine's default TCP probes locally.
+Omitting the bundling step on a clean checkout skips the separate-engine check.
 Use a native desktop build separately to check platform dialogs, tray behaviour
 and system notifications. The isolated tests cannot verify a physical phone or
 a public release feed.

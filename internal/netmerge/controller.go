@@ -40,7 +40,7 @@ type Config struct {
 	Weights          map[string]float64 `json:"weights"`
 	ShowConsole      bool               `json:"showConsole"`
 	Autostart        bool               `json:"autostart"`
-	EngineSource     string             `json:"engineSource"` // "builtin" (default) or "external"
+	EngineSource     string             `json:"engineSource"` // builtin, bundled, release or external
 	BinaryPath       string             `json:"binaryPath,omitempty"`
 	RoutingMode      string             `json:"routingMode"`      // "speed" (default) or "backup"
 	PrimaryAdapter   string             `json:"primaryAdapter"`   // primary NIC name in backup mode
@@ -234,6 +234,46 @@ func (c *Controller) discover() ([]nics.Nic, error) {
 		return nil, fmt.Errorf("discover network adapters: %w", err)
 	}
 	return found, nil
+}
+
+// Upstream skips software devices even in a VM with no hardware interfaces.
+// Keep automatic discovery for physical links (including future hot-plugs).
+// Only pass an explicit list when NetPilot had to fall back to routed links.
+func (c *Controller) runnerIncludes() (string, error) {
+	cfg := c.config
+	if cfg.IncludeNICs != "" || (cfg.EngineSource != "bundled" && cfg.EngineSource != "release") {
+		return cfg.IncludeNICs, nil
+	}
+	physical, err := nics.DiscoverNics(nil, cfg.Weights)
+	if err != nil {
+		return "", fmt.Errorf("discover network adapters: %w", err)
+	}
+	if len(physical) > 0 {
+		return "", nil
+	}
+	found, err := c.discover()
+	if err != nil {
+		return "", err
+	}
+	return fallbackIncludes(found, cfg.IPv6Mode != "off")
+}
+
+func fallbackIncludes(found []nics.Nic, allowIPv6 bool) (string, error) {
+	var names []string
+	for _, nic := range found {
+		if nic.IP == nil && (!allowIPv6 || nic.IP6 == nil) {
+			continue
+		}
+		// The upstream CLI splits -include on commas and trims each name.
+		if nic.Name == "" || strings.TrimSpace(nic.Name) != nic.Name || strings.Contains(nic.Name, ",") {
+			return "", fmt.Errorf("the upstream engine cannot select adapter %q by name. Select the NetPilot engine in Settings", nic.Name)
+		}
+		names = append(names, nic.Name)
+	}
+	if len(names) == 0 {
+		return "", fmt.Errorf("no eligible adapter with an enabled IP family. Connect an uplink or review the IPv6 settings")
+	}
+	return strings.Join(names, ","), nil
 }
 
 // updateSchedulerFromDiscovery applies only successful scans. In particular, an empty
@@ -559,8 +599,11 @@ func (c *Controller) desktopPolicyTunnelLocked() bool {
 }
 
 func (c *Controller) ownsPolicyTunnel(st *state.Status) bool {
-	return c.policyServer != nil && c.launchedPID > 0 && st.EngineSource == "builtin" && st.SystemAppRules &&
-		st.PID == c.launchedPID && st.Since.Equal(c.launchedSince)
+	return c.policyServer != nil && c.ownsRunner(st) && st.EngineSource == "builtin" && st.SystemAppRules
+}
+
+func (c *Controller) ownsRunner(st *state.Status) bool {
+	return c.launchedPID > 0 && st.PID == c.launchedPID && st.Since.Equal(c.launchedSince)
 }
 
 func resolveActiveAdapter(cfg Config, snap []engine.SlotStats) (string, string) {
@@ -673,7 +716,7 @@ func (c *Controller) GetStatus() (StatusInfo, error) {
 		if st.RoutingMode == "backup" {
 			info.RoutingMode = "backup"
 		}
-		if c.launchedPID > 0 && st.PID == c.launchedPID && st.Since.Equal(c.launchedSince) {
+		if c.ownsRunner(st) {
 			info.RunningVersion = c.launched.Version
 			info.RunningSource = c.launched.EngineSource
 			if st.MTU == 0 {
@@ -810,8 +853,12 @@ func (c *Controller) SetSystemWide(on bool) error {
 	for _, weight := range weights {
 		args = append(args, "-weight", weight)
 	}
-	if c.config.IncludeNICs != "" {
-		args = append(args, "-include", c.config.IncludeNICs)
+	include, err := c.runnerIncludes()
+	if err != nil {
+		return err
+	}
+	if include != "" {
+		args = append(args, "-include", include)
 	}
 	if bin.EngineSource == "builtin" {
 		args = append(args,
@@ -923,16 +970,19 @@ func (c *Controller) stopRunnerLocked() error {
 	if err := state.SendMarker(c.stateDir, "off"); err != nil {
 		return err
 	}
-	// Keep the rule service available while our helper closes its flows and
-	// reports their usage. Independent engines still stop asynchronously.
+	// Wait for a helper or upstream engine we started to restore routes.
+	// Independent engines process stop requests asynchronously.
 	deadline := time.Now().Add(6 * time.Second)
-	for c.desktopPolicyTunnelLocked() {
+	for {
+		current, ok := state.Read(c.stateDir)
+		if !ok || !c.ownsRunner(current) {
+			return nil
+		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the NetPilot tunnel did not confirm it stopped")
+			return fmt.Errorf("the running tunnel did not confirm it stopped")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return nil
 }
 
 // Close stops monitoring and shuts down forwarding owned by this controller.
@@ -948,7 +998,7 @@ func (c *Controller) StopOwned() error {
 	defer c.closePolicyServerLocked()
 	socksErr := c.stopSocks5Locked()
 	c.stopLocalTunnelLocked()
-	if st, ok := state.Read(c.stateDir); ok && c.launchedPID > 0 && st.PID == c.launchedPID && st.Since.Equal(c.launchedSince) {
+	if st, ok := state.Read(c.stateDir); ok && c.ownsRunner(st) {
 		if err := c.stopRunnerLocked(); err != nil {
 			return err
 		}

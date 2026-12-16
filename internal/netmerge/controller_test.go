@@ -66,11 +66,50 @@ func TestStopOwnedLeavesIndependentEngineRunning(t *testing.T) {
 	c.mu.Lock()
 	c.launchedPID, c.launchedSince = record.PID, record.Since
 	c.mu.Unlock()
+	// A separate net-merge polls the marker, tears down routes, then clears
+	// status. A new engine cannot be selected until that cleanup finishes.
+	done := make(chan bool, 1)
+	go func() {
+		for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+			if state.TakeMarker(dir, "off") {
+				time.Sleep(75 * time.Millisecond)
+				state.Clear(dir)
+				done <- true
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		done <- false
+	}()
 	if err := c.StopOwned(); err != nil {
 		t.Fatal(err)
 	}
-	if !state.TakeMarker(dir, "off") {
+	_, active := state.Read(dir)
+	if !<-done {
 		t.Fatal("missing stop marker for engine started by this controller")
+	}
+	if active {
+		t.Fatal("StopOwned returned before the separate engine cleared its status")
+	}
+}
+
+func TestUpstreamFallbackIncludes(t *testing.T) {
+	v4 := nics.Nic{Name: "Guest Ethernet", IP: net.IPv4(192, 0, 2, 2)}
+	v6 := nics.Nic{Name: "Guest 2", IP6: net.ParseIP("2001:db8::2")}
+	if got, err := fallbackIncludes([]nics.Nic{v4, v6}, true); err != nil || got != "Guest Ethernet,Guest 2" {
+		t.Fatalf("dual stack: %q, %v", got, err)
+	}
+	if got, err := fallbackIncludes([]nics.Nic{v4, v6}, false); err != nil || got != v4.Name {
+		t.Fatalf("IPv4 only: %q, %v", got, err)
+	}
+	for _, nic := range []nics.Nic{v6, {Name: "a,b", IP: v4.IP}, {Name: "uplink ", IP: v4.IP}} {
+		if _, err := fallbackIncludes([]nics.Nic{nic}, false); err == nil {
+			t.Errorf("accepted unusable or ambiguous link %q", nic.Name)
+		}
+	}
+	c := Controller{config: Config{EngineSource: "bundled", IncludeNICs: "explicit"}}
+	if got, err := c.runnerIncludes(); err != nil || got != "explicit" {
+		t.Fatalf("lost explicit adapter: %q, %v", got, err)
 	}
 }
 

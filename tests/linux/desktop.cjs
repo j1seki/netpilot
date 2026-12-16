@@ -271,6 +271,37 @@ async function exercise(page, base) {
   }
 
   await click('Settings');
+  const bundled = (await api('netmerge/binary')).bundledVersion;
+  if (bundled) {
+    async function selectEngine(engine) {
+      await label('Engine source').selectOption(engine);
+      await click('Use this engine');
+      await onStatus(s => s.config.engineSource === engine && s.binary?.isValid);
+      await page.getByText(/selected for the next start/).waitFor();
+    }
+    await selectEngine('bundled');
+    const selected = await status();
+    assert.equal(selected.binary.releaseTag, bundled);
+    assert.equal(selected.routingMode, 'speed');
+    await click('Net-Merge');
+    assert(await button('Requires NetPilot engine').isDisabled());
+    assert(await button('Start SOCKS5').isDisabled());
+    await change(() => click('Start Net-Merge'), s => s.isRunning && s.runningSource === 'bundled'
+      && s.nics.filter(n => n.State === 'up').length === 2);
+    const running = await status();
+    assert.equal(running.runningVersion, selected.binary.version);
+    assert(!running.systemAppRules);
+    const sources = new Set();
+    for (let i = 0; i < 12 && sources.size < 2; i++) sources.add(await source());
+    assert.deepEqual(sources, new Set(['192.0.1.2', '192.0.2.2']));
+    await click('Settings');
+    assert(await button('Use this engine').isDisabled());
+    await click('Net-Merge');
+    await change(() => click('Stop Net-Merge'), s => !s.isRunning);
+    await click('Settings');
+    await selectEngine('builtin');
+    console.log('PASS  Bundled engine selection, live version, both Speed links, stop and switch back');
+  }
   await click('Quit NetPilot');
   await onStatus(s => s.config.closeAction === 'close');
   const bundle = JSON.parse(await download('Export Configuration'));
