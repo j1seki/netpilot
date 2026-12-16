@@ -20,6 +20,7 @@ import (
 	"golang.org/x/net/proxy"
 
 	"netpilot/internal/nics"
+	"netpilot/internal/stopwatch"
 )
 
 // Adapter is one link to measure. Index 0 or a nil IP means "let the OS choose".
@@ -154,7 +155,7 @@ func run(parent context.Context, name string, dial dialFunc, opts Options) Resul
 	var downloaded atomic.Int64
 	budget := opts.MaxBytes
 	var wg sync.WaitGroup
-	downStart := time.Now()
+	downStart := stopwatch.Start()
 	busy, finished := make(chan struct{}), make(chan struct{})
 	started := sync.OnceFunc(func() { close(busy) })
 	for range opts.Streams {
@@ -163,7 +164,7 @@ func run(parent context.Context, name string, dial dialFunc, opts Options) Resul
 	var downElapsed float64
 	go func() {
 		wg.Wait()
-		downElapsed = time.Since(downStart).Seconds()
+		downElapsed = downStart.Elapsed().Seconds()
 		close(finished)
 	}()
 	select {
@@ -198,7 +199,7 @@ func run(parent context.Context, name string, dial dialFunc, opts Options) Resul
 	defer upCancel()
 	var up atomic.Int64
 	upBudget := opts.MaxBytes
-	upStart := time.Now()
+	upStart := stopwatch.Start()
 	for i := 0; i < opts.Streams; i++ {
 		wg.Add(1)
 		go func() {
@@ -207,7 +208,7 @@ func run(parent context.Context, name string, dial dialFunc, opts Options) Resul
 		}()
 	}
 	wg.Wait()
-	res.UpMbps = mbps(up.Load(), time.Since(upStart).Seconds())
+	res.UpMbps = mbps(up.Load(), upStart.Elapsed().Seconds())
 
 	if parent.Err() != nil {
 		res.Error = "Speed test cancelled"
@@ -265,7 +266,7 @@ func ping(ctx context.Context, client *http.Client, url string, finished <-chan 
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
-		start := time.Now()
+		start := stopwatch.Start()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, withBuster(url, i), nil)
 		if err != nil {
 			break
@@ -283,7 +284,7 @@ func ping(ctx context.Context, client *http.Client, url string, finished <-chan 
 		if i == 0 && finished == nil {
 			continue
 		} // warm the connection
-		total += float64(time.Since(start)) / float64(time.Millisecond)
+		total += float64(start.Elapsed()) / float64(time.Millisecond)
 		n++
 	}
 	return total / float64(max(n, 1))

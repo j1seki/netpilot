@@ -6,6 +6,7 @@ entry here before pushing a version tag.
 ## [Unreleased]
 
 - Fixed near-zero game ping in the NetPilot engine. ICMP replies now come from the destination. An unreachable host times out, and a recent UDP connection to the same server guides adapter selection.
+- On Windows, fast network requests now use the high-resolution performance counter. Short replies no longer disappear from speed test latency grades.
 - If the Linux session bus is unavailable at sign-in, the desktop stays visible and usable.
 - Updated the integrated engine to net-merge v0.4.6. Release builds include a separate Speed engine built from verified upstream sources. Switch versions in Settings and check the running version in Net-Merge.
 - Change Speed, Backup and adapter order for new connections while the NetPilot engine runs. The desktop shows which link is active and when a restart is needed.

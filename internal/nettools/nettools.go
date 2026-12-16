@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"netpilot/internal/execx"
+	"netpilot/internal/stopwatch"
 )
 
 // PingResult summarizes one ICMP echo run.
@@ -140,9 +141,9 @@ func Ping(ctx context.Context, host string, count int, timeout time.Duration) Pi
 	// Most ping implementations space probes one second apart even when
 	// the user chose a shorter per-reply timeout.
 	runner := &execx.ExecRunner{Timeout: time.Duration(count)*max(timeout, time.Second) + 5*time.Second}
-	start := time.Now()
+	start := stopwatch.Start()
 	out := runner.Run(ctx, cmdName, args...)
-	res.DurationMs = float64(time.Since(start).Microseconds()) / 1000.0
+	res.DurationMs = float64(start.Elapsed()) / float64(time.Millisecond)
 	res.Output = out.Output()
 	var samples []float64
 	res.Received, samples = ParsePingOutput(res.Output, count)
@@ -217,8 +218,8 @@ func LookupDNS(ctx context.Context, host, recordType string) (res DNSResult) {
 		defer cancel()
 	}
 
-	start := time.Now()
-	defer func() { res.DurationMs = float64(time.Since(start).Microseconds()) / 1000.0 }()
+	start := stopwatch.Start()
+	defer func() { res.DurationMs = float64(start.Elapsed()) / float64(time.Millisecond) }()
 
 	add := func(values ...string) {
 		for _, v := range values {
@@ -339,9 +340,9 @@ func CheckPort(ctx context.Context, host string, port int, timeout time.Duration
 	}
 	addr := net.JoinHostPort(clean, strconv.Itoa(port))
 	d := net.Dialer{Timeout: timeout}
-	start := time.Now()
+	start := stopwatch.Start()
 	conn, dialErr := d.DialContext(ctx, "tcp", addr)
-	res.LatencyMs = float64(time.Since(start).Microseconds()) / 1000.0
+	res.LatencyMs = float64(start.Elapsed()) / float64(time.Millisecond)
 	if dialErr != nil {
 		res.Error = dialErr.Error()
 		return res

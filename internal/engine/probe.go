@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"netpilot/internal/nics"
+	"netpilot/internal/stopwatch"
 )
 
 // Internet reachability probes: a TCP connect to a well-known anycast IP, bound to the NIC. Some
@@ -141,9 +142,9 @@ func probe(addr *slotAddr, f Family, targets []string, c InternetCheck) (bool, t
 	}
 	for _, t := range targets {
 		d := net.Dialer{LocalAddr: &net.TCPAddr{IP: ip}, Control: nics.ForceEgress(addr.index, f == Fam6), Timeout: probeTimeout}
-		start := time.Now()
+		start := stopwatch.Start()
 		if c, err := d.Dial(network, t); err == nil {
-			rtt := time.Since(start)
+			rtt := start.Elapsed()
 			c.Close()
 			return true, rtt
 		}
@@ -165,11 +166,11 @@ func probeDNS(addr *slotAddr, f Family, ip net.IP, servers []netip.AddrPort) (bo
 		if err != nil {
 			continue
 		}
-		start := time.Now()
+		start := stopwatch.Start()
 		ok := askDNS(c)
 		c.Close()
 		if ok {
-			return true, time.Since(start)
+			return true, start.Elapsed()
 		}
 	}
 	return false, 0
