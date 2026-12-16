@@ -3,6 +3,16 @@
 What changed in each release. Each version's section becomes its GitHub release notes, so add the
 entry here before pushing a version tag.
 
+## [Unreleased]
+
+- Updated the integrated engine to net-merge v0.4.6. Release builds include a separate Speed engine built from verified upstream sources. Switch versions in Settings and check the running version in Net-Merge.
+- Change Speed, Backup and adapter order for new connections while the NetPilot engine runs. The desktop shows which link is active and when a restart is needed.
+- Edit routing policies in either view. Inspect shows actual forwarded traffic, matching rules and visible DNS activity. Reset one rule’s usage without losing other counters or manual speed caps.
+- Compare Mobile drafts with current settings, save named profiles, and restore previous values. Test a selected link with a visible data allowance or use alternate reachability checks on networks that block the defaults.
+- Simple and Advanced now load fonts offline and share live telemetry. Adapter and process tables distinguish idle traffic from unavailable measurements.
+- Preview configuration imports before saving. Export Metrics CSV, diagnostic results or a redacted support bundle from the desktop.
+- Improved Windows portable packaging, Linux AppImages and engine update checks. Linux integration tests now exercise both engines on two isolated links.
+
 ## [0.4.5-beta.3] - 2026-11-25
 
 - Simple and Advanced share the same styling and routing controls in both system themes.

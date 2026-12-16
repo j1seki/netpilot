@@ -31,7 +31,9 @@ Download and upload speeds, idle and loaded latency, and bufferbloat measure lin
 
 Create and edit policies from **Systems → Application Routing Policies** or **Rules**. A policy can match an application name, executable path, or destination, then select a detected network adapter, optional fallback, bandwidth limit, traffic quota, and custom DNS. Inspect a running process to see matching policies. The live TCP route check reports the adapter and source address used by its probe.
 
-System-wide application policies use the built-in NetPilot engine and require elevated permissions. On Linux, the elevated helper started by the desktop uses its saved rules and stops the tunnel if it loses the desktop connection. On Windows, run NetPilot as administrator. Apps configured to use NetPilot's SOCKS5 proxy also follow its rules. The separate upstream engine uses its own routing configuration. A routing rule affects new connections, so reconnect an application after changing its policy. Custom DNS works when NetPilot can see the hostname before it is resolved. Operating-system resolvers, encrypted DNS, VPN routes, and application caches can affect DNS behavior.
+System-wide application policies use the built-in NetPilot engine and require elevated permissions. Approve the system prompt to start the helper if needed. The desktop sends it live settings and rules over a private local connection. Apps configured to use NetPilot's SOCKS5 proxy also follow its rules. The separate upstream engine uses its own routing configuration.
+
+Reconnect an application after changing its policy. With a preferred adapter and no fallback, a rule blocks new connections if the chosen link goes down. Set a second adapter to allow failover. Custom DNS applies to DNS requests or hostnames visible to NetPilot. Operating-system resolvers, encrypted DNS, VPN routes, and application caches can affect DNS behavior.
 
 Speed mode distributes connections across available links. Backup mode keeps new connections on the selected primary link and uses a backup when the primary is unavailable. An application's explicit adapter choice takes precedence for that application's new connections. The chosen adapter must have an address for the connection's IP family and pass the configured reachability checks. Each forwarding process shares a rule’s speed cap across matched connections, alongside any adapter cap. Open connections contribute to the rule’s quota, and reaching the quota blocks new matching connections.
 
@@ -39,11 +41,23 @@ Speed mode distributes connections across available links. Backup mode keeps new
 
 The Mobile page shows saved settings next to a draft of desired values. Select the PC network adapter carrying the phone's hotspot connection, then edit its tunnel MTU, IPv6 behavior, scheduling, and reachability probes. USB tether adapters may be identified automatically. A phone connected over Wi-Fi is not always distinguishable from another access point, so select the PC's Wi-Fi adapter manually when needed. Choosing the hotspot adapter records and tests that link. It does not direct all NetPilot traffic through it.
 
-Suggested profiles load settings into the draft. Review or customize them before selecting **Apply changes**. **Discard edits**, **Load defaults**, and **Restore previous** have separate actions. MTU, IPv6, scheduling, and probes affect the whole NetPilot tunnel. Changing them while the separate upstream engine is running can require restarting that engine. Applying a saved full connection profile can also change routing mode.
+Suggested profiles load settings into the draft. Review or customize them before selecting **Apply changes**. **Discard edits** cancels a draft, **Load defaults** fills one, and **Restore previous** restores the settings from before Mobile was applied. If another view changes a setting while you edit it, compare the columns before keeping your draft.
+
+Save named profiles under **Connection profiles**. **Load Mobile values into draft** lets you edit the Mobile settings first. **Apply connection profile** also applies the saved Speed or Backup mode and adapter order. Engine selection, the SOCKS5 listener, and startup and window preferences stay as they are.
+
+MTU, IPv6, scheduling, and probes affect the whole tunnel. Restart routing to pick up a new MTU. If a working link shows no internet, try a different reachability check. The NetPilot engine can check alternative TCP endpoints, the network's DNS servers, or your own DNS server. These checks leave application DNS settings unchanged.
+
+In **Link speed & bufferbloat**, choose one eligible link or all of them. Review the maximum data use before starting, especially on metered connections. You can cancel a test in progress. Start the local SOCKS5 proxy to include a measurement of the combined pool.
+
+### Diagnostics, notifications and backups
 
 The **Diagnostics** page checks implemented app, routing, notification, mobile, and desktop features. Use **Skip disruptive tests** to omit tests that can change connectivity. A live hotspot check is optional and accepts the PC adapter to test. Without a selected adapter, NetPilot may still detect a USB tether or cellular link. Standard Wi-Fi hotspot connections generally require manual selection.
 
-Notifications are managed in **Settings**. NetPilot can show an in-app notification and submit desktop banners when the operating system permits them. Use **Test notification** to check the current delivery result, and open system notification settings if banners are disabled.
+Use **Settings → Send test** to check in-app notifications and desktop banner submission. Desktop banners also depend on operating-system notification preferences.
+
+**Settings → Export Configuration** saves routing rules, adapter quotas and labels, speed caps, window behavior and tunnel settings. Keep the JSON private because it can contain paths and addresses. Import validates the file and shows a preview. Confirming replaces matching entries including their usage counters. It preserves unrelated entries, the selected engine and startup preference.
+
+For support, review the redacted bundle under **Diagnostics** before sharing it. **Export test results** saves a separate JSON report. **Metrics → Export CSV** uses your selected volume units.
 
 ---
 
@@ -60,16 +74,16 @@ Grab the latest prebuilt package for your operating system from the **[Releases 
 
 ### Running the Linux AppImage
 
-Make the AppImage executable and run it directly — no installation required:
+Use the version in your downloaded filename. For example, to start the local release candidate in inspection mode, run the commands for your architecture.
 
 ```bash
 # x86-64
-chmod +x netpilot-linux-amd64.AppImage
-./netpilot-linux-amd64.AppImage
+chmod +x netpilot-0.4.5-rc.1-linux-amd64.AppImage
+./netpilot-0.4.5-rc.1-linux-amd64.AppImage -mode dry-run
 
 # ARM64 (aarch64)
-chmod +x netpilot-linux-arm64.AppImage
-./netpilot-linux-arm64.AppImage
+chmod +x netpilot-0.4.5-rc.1-linux-arm64.AppImage
+./netpilot-0.4.5-rc.1-linux-arm64.AppImage -mode dry-run
 ```
 
 > **Linux WebKitGTK Note:** Most desktop Linux distributions include WebKit2GTK preinstalled. On minimal installations, install the WebKit2GTK 4.1 runtime if needed:
@@ -79,7 +93,14 @@ chmod +x netpilot-linux-arm64.AppImage
 
 ### Choosing a net-merge engine
 
-**Settings → Net-Merge Engine** lets you select the bundled official release, download a newer or older official version, or switch back to NetPilot's integrated engine. Stop merging and the SOCKS proxy before switching. The integrated engine supports Backup Failover and per-app routing; official downloads use Speed mode. Release builds bundle the latest stable upstream net-merge separately from the integrated engine.
+Stop Net-Merge and its SOCKS5 proxy. Open **Settings → Net-Merge Engine**, choose a source, and select **Use this engine** or **Download & use**. The next start uses the selected engine. Check the running version in Net-Merge.
+
+| Source | What it runs |
+| --- | --- |
+| NetPilot engine | Integrated net-merge with Speed, Backup, per-app rules, custom reachability checks and SOCKS5. This is the default. |
+| Bundled net-merge | Separate Speed engine built from the verified upstream tag with NetPilot's Go toolchain and dependency updates. Release builds resolve the latest stable upstream tag once for all platforms. |
+| Official download | A newer or older upstream Speed binary verified against release checksums. Older binaries may lack later fixes. |
+| External executable | A compatible local net-merge executable you trust. |
 
 ### Verifying an application rule
 
@@ -121,23 +142,30 @@ WebKitGTK 4.1 development packages (`libgtk-3-dev` and `libwebkit2gtk-4.1-dev` o
 git clone https://github.com/j1seki/netpilot.git
 cd netpilot
 
-# Build the frontend and optionally bundle the official engine.
+# Build the offline frontend and bundle the latest upstream engine.
 (cd frontend && npm ci && npm run build)
 go run scripts/bundle-net-merge.go
 
 # Build and launch the Linux desktop app.
 go build -tags gtk3 -trimpath -o dist/netpilot ./cmd/netpilot
-./dist/netpilot
+./dist/netpilot -mode dry-run
 
 go test -tags gtk3 ./...
 ```
 
-Use `./dist/netpilot -mode dry-run` for inspection and previews. Choose Live Mode in Settings to
-start forwarding or change host network settings. The built-in `version`, `list`, and `run` commands
-also work directly from a terminal.
+Choose Live Mode in Settings to start forwarding or change host network settings.
+The built-in `version`, `list`, and `run` commands also work from a terminal. The desktop
+uses a private control interface. Starting with `-headless` opens the loopback API on port 4545.
 
-On macOS and Windows, omit `-tags gtk3`. On Windows, add `-ldflags "-H=windowsgui"` to build
-without a console window. The Windows release bundle supplies the Wintun driver.
+Run `./dist/netpilot -mode dry-run -safe-tests -test-report report.json` to export the
+non-disruptive checks. Some checks need a desktop or multiple connected links. For full
+Linux forwarding tests in isolated network namespaces, see [the test guide](tests/linux/README.md).
+
+On macOS and Windows, omit `-tags gtk3`. On Windows, run `./scripts/build-windows.ps1`
+in PowerShell to build the portable x64 ZIP with Wintun. With Inno Setup 6 installed,
+the same script also builds the installer. On Linux, run
+`scripts/package-appimage.sh dist/netpilot dist/NetPilot.AppImage 0.4.5-rc.1` to package
+a native build. It uses GitHub CLI and curl to fetch and verify the packaging tools.
 
 ---
 
