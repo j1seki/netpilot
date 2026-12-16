@@ -192,21 +192,30 @@ func TestHTTPFailuresDoNotEarnGrades(t *testing.T) {
 }
 
 func TestLatencyIsMeasuredWhileDownloading(t *testing.T) {
-	var busy atomic.Bool
-	var measured atomic.Bool
+	// Keep the transfer open until a probe really overlaps it. A fixed
+	// download duration races the client on a loaded host or under emulation.
+	downloading, probed := make(chan struct{}), make(chan struct{})
+	signal := sync.OnceFunc(func() { close(probed) })
+	var overlapped atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/down":
-			busy.Store(true)
-			defer busy.Store(false)
+			close(downloading)
 			_, _ = w.Write(make([]byte, 4096))
 			w.(http.Flusher).Flush()
-			time.Sleep(65 * time.Millisecond)
+			select {
+			case <-probed:
+				overlapped.Store(true)
+			case <-r.Context().Done():
+				return
+			}
 			_, _ = w.Write(make([]byte, 4096))
 		case "/ping":
-			if busy.Load() {
-				measured.Store(true)
+			select {
+			case <-downloading:
 				time.Sleep(20 * time.Millisecond)
+				signal()
+			default:
 			}
 			_, _ = w.Write([]byte("ok"))
 		case "/up":
@@ -215,7 +224,7 @@ func TestLatencyIsMeasuredWhileDownloading(t *testing.T) {
 	}))
 	defer server.Close()
 	result := RunAdapter(t.Context(), Adapter{Name: "wired"}, Options{Duration: time.Second, Streams: 1, MaxBytes: 8192, DownURL: server.URL + "/down", UpURL: server.URL + "/up", PingURL: server.URL + "/ping"})
-	if result.Error != "" || !measured.Load() || result.LoadedMs < 18 {
+	if result.Error != "" || !overlapped.Load() || result.LoadedMs < 18 {
 		t.Fatalf("no concurrent ping: %+v", result)
 	}
 }
