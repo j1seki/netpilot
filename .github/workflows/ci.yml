@@ -84,13 +84,21 @@ jobs:
         run: |
           tests/linux/startup.sh /tmp/netpilot
           test -c /dev/net/tun
-          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/browsers"
-          (cd frontend && npx playwright install --with-deps chromium)
+          lab=$(mktemp -d /tmp/netpilot-ci-XXXXXXXX)
+          export PLAYWRIGHT_BROWSERS_PATH="$lab/browsers"
+          (cd frontend && npx playwright install --with-deps --only-shell chromium)
           run=()
           if ! unshare --user --map-root-user --net --pid --fork --mount-proc true; then
-            # Ubuntu hosted runners can restrict uid_map for unprivileged users.
-            # Keep the network and PID namespaces, and leave host settings alone.
-            run=(sudo -n env "PATH=$PATH" "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH")
+            # Ubuntu may require sudo to create the namespace. Its mapped user
+            # cannot traverse the runner's private home. Stage only the public
+            # tests and browser assets without changing checkout permissions.
+            mkdir -p "$lab/tests" "$lab/frontend/node_modules"
+            cp -R tests/linux "$lab/tests/"
+            cp -R frontend/{package.json,dist} "$lab/frontend/"
+            cp -R frontend/node_modules/{playwright,playwright-core} "$lab/frontend/node_modules/"
+            cp -L "$(command -v node)" "$lab/node"
+            chmod -R a+rX "$lab"
+            run=(sudo -n env -C "$lab" "PATH=$lab:/usr/sbin:/usr/bin:/sbin:/bin" "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH")
           fi
           "${run[@]}" tests/linux/routing.sh /tmp/netpilot --ping
           "${run[@]}" tests/linux/routing.sh /tmp/netpilot
