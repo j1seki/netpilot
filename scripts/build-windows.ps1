@@ -3,7 +3,8 @@ param(
     [string]$Version = '',
     [string]$RepoUrl = 'https://github.com/j1seki/netpilot',
     [string]$EngineTag = '',
-    [switch]$RequireInstaller
+    [switch]$RequireInstaller,
+    [switch]$PortableOnly
 )
 $ErrorActionPreference = 'Stop'
 
@@ -15,6 +16,7 @@ function Invoke-NetPilotBuildStep {
 
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
+    if ($PortableOnly -and $RequireInstaller) { throw 'Choose either -PortableOnly or -RequireInstaller.' }
     if (-not $Version) {
         $branding = Get-Content -Raw 'internal/branding/branding.go'
         if ($branding -notmatch 'var AppVersion = "([^"]+)"') { throw 'Pass -Version X.Y.Z to select a build version.' }
@@ -59,6 +61,7 @@ try {
     $portable = "dist/netpilot-$Version-windows-amd64-portable.zip"
     Compress-Archive -Path dist/netpilot.exe, dist/wintun.dll, dist/wintun-LICENSE.txt, dist/netpilot.ico, LICENSE, THIRD-PARTY-NOTICES.md, README.md -DestinationPath $portable -Force
     Get-Item $portable
+    if ($PortableOnly) { return }
 
     $iscc = $env:ISCC
     if (-not $iscc) { $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source }

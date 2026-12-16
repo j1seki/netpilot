@@ -32,7 +32,7 @@ jobs:
         run: |
           # The runner apt mirror is occasionally flaky (403 / exit 100): retry.
           for i in 1 2 3; do
-            if sudo apt-get update && sudo apt-get install -y $WAILS_LINUX_DEPS xvfb xauth xdotool; then
+            if sudo apt-get update && sudo apt-get install -y $WAILS_LINUX_DEPS xvfb xauth xdotool iproute2 iputils-ping; then
               exit 0
             fi
             echo "apt attempt $i failed; retrying in 15s"
@@ -85,20 +85,40 @@ jobs:
             exit 0
           fi
           (cd frontend && npx playwright install --with-deps chromium)
+          tests/linux/routing.sh /tmp/netpilot --ping
           tests/linux/routing.sh /tmp/netpilot
           tests/linux/routing.sh /tmp/netpilot --ui
       - name: Build NetPilot (macOS)
         if: runner.os == 'macOS'
         run: go build -o /tmp/netpilot ./cmd/netpilot
-      - name: Build NetPilot (Windows)
+      - name: Check Windows ICMP loopback with a pinned interface
         if: runner.os == 'Windows'
-        run: go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/netpilot.exe ./cmd/netpilot
-      - name: Upload Windows binary
+        env:
+          NETPILOT_TEST_ECHO: '1'
+        run: go test -v -count=1 -run TestEchoLoopback ./internal/tun
+      - name: Build and check Windows portable package
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          ./scripts/build-windows.ps1 -PortableOnly
+          $zip = Get-Item dist/netpilot-*-windows-amd64-portable.zip
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath dist/portable
+          foreach ($file in 'netpilot.exe', 'wintun.dll', 'wintun-LICENSE.txt', 'netpilot.ico') {
+            if (-not (Test-Path "dist/portable/$file")) { throw "Missing $file" }
+          }
+          $version = Start-Process -FilePath dist/portable/netpilot.exe -ArgumentList 'version' -Wait -PassThru -RedirectStandardOutput dist/engine-version.txt
+          $want = (Get-Content -Raw internal/netmerge/VERSION).Trim()
+          $found = (Get-Content -Raw dist/engine-version.txt).Trim()
+          if ($version.ExitCode -ne 0 -or !$found.StartsWith("net-merge $want ")) { throw "Unexpected engine version $found" }
+          Write-Host $found
+      - name: Upload Windows portable ZIP
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
-          name: netpilot-windows-amd64
-          path: dist/netpilot.exe
+          name: netpilot-windows-amd64-portable
+          path: dist/portable/
           if-no-files-found: error
 
   # Engine-only cross-arch checks. cmd/netpilot needs cgo+webkit, which does not cross-compile
