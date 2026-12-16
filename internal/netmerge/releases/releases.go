@@ -104,9 +104,24 @@ func get(ctx context.Context, address, accept string, max int64) ([]byte, error)
 	if token, _ := ctx.Value(downloadTokenKey{}).(string); token != "" && req.URL.Scheme == "https" && req.URL.Host == "api.github.com" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, err
+	// GitHub occasionally returns a temporary gateway error for both
+	// metadata and release assets. Retry these GETs within the caller's
+	// deadline. Permanent errors and failed integrity checks stay visible.
+	var res *http.Response
+	for attempt := 0; ; attempt++ {
+		res, err = client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if attempt == 2 || res.StatusCode != http.StatusBadGateway && res.StatusCode != http.StatusServiceUnavailable && res.StatusCode != http.StatusGatewayTimeout {
+			break
+		}
+		res.Body.Close()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(250 * time.Millisecond << attempt):
+		}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
@@ -127,23 +142,32 @@ func WithDownloadToken(ctx context.Context, token string) context.Context {
 	return context.WithValue(ctx, downloadTokenKey{}, token)
 }
 
-// Download verifies the archive against the SHA-256 from the official GitHub API.
-// Only known basenames are returned; archive paths are never used for writes.
-func Download(ctx context.Context, tag, goos, arch string) (string, map[string][]byte, error) {
+// Resolve selects a published stable version with a verified asset for the platform.
+func Resolve(ctx context.Context, tag, goos, arch string) (Release, Asset, error) {
 	endpoint := "/releases/latest"
 	if tag != "" {
 		if !ValidTag(tag) {
-			return "", nil, fmt.Errorf("invalid release tag")
+			return Release{}, Asset{}, fmt.Errorf("invalid release tag")
 		}
 		endpoint = "/releases/tags/" + tag
 	}
 	var r Release
 	if err := metadata(ctx, endpoint, &r); err != nil {
-		return "", nil, err
+		return Release{}, Asset{}, err
 	}
 	a, ok := r.asset(goos, arch)
 	if !ok || (tag != "" && r.Tag != tag) {
-		return "", nil, fmt.Errorf("no verified net-merge release for %s/%s", goos, arch)
+		return Release{}, Asset{}, fmt.Errorf("no verified net-merge release for %s/%s", goos, arch)
+	}
+	return r, a, nil
+}
+
+// Download verifies the archive against the SHA-256 from the official GitHub API.
+// Only known basenames are returned; archive paths are never used for writes.
+func Download(ctx context.Context, tag, goos, arch string) (string, map[string][]byte, error) {
+	r, a, err := Resolve(ctx, tag, goos, arch)
+	if err != nil {
+		return "", nil, err
 	}
 	wantURL := "https://github.com/net-merge/net-merge/releases/download/" + r.Tag + "/" + url.PathEscape(a.Name)
 	if a.URL != wantURL {

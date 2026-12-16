@@ -268,13 +268,13 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
 
         <div className="engine-summary" aria-live="polite">
           <div>Selected engine: <strong>{binInfo?.version || binInfo?.error || 'Checking…'}</strong></div>
-          {binInfo?.bundledVersion && <div>Official release included with this build: <strong>{binInfo.bundledVersion}</strong></div>}
+          {binInfo?.bundledVersion && <div>Included upstream build: <strong>{binInfo.bundledVersion}</strong></div>}
         </div>
         <div className="engine-actions">
           <label htmlFor="engine-source">Engine source</label>
           <select id="engine-source" value={engineSource} disabled={savingPath} onChange={e => setEngineSource(e.target.value as NetMergeEngineSource)}>
             <option value="builtin">NetPilot engine (Backup + Speed)</option>
-            {binInfo?.bundledVersion && <option value="bundled">Bundled official release ({binInfo.bundledVersion})</option>}
+            {binInfo?.bundledVersion && <option value="bundled">Bundled net-merge ({binInfo.bundledVersion})</option>}
             <option value="release">Download an official version</option>
             <option value="external">Choose an external executable</option>
           </select>
@@ -289,6 +289,9 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
             {savingPath ? 'Working…' : engineSource === 'release' ? 'Download & use' : 'Use this engine'}
           </button>
         </div>
+        {engineSource === 'release' && <p className="rule-editor-note" style={{ marginTop: 8 }}>
+          Official downloads use the original release binaries. Older builds may lack security fixes included with NetPilot.
+        </p>}
       </div>
 
       {/* Configuration Backup & Restore */}

@@ -4,8 +4,34 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
+
+func TestTransientGatewayFailure(t *testing.T) {
+	var count atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if count.Add(1) == 1 {
+			w.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
+		if r.URL.Path == "/missing" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	b, err := get(t.Context(), srv.URL, "application/octet-stream", 10)
+	if err != nil || string(b) != "ok" || count.Load() != 2 {
+		t.Fatalf("retry returned %q, %v after %d requests", b, err, count.Load())
+	}
+	if _, err := get(t.Context(), srv.URL+"/missing", "application/octet-stream", 10); err == nil || count.Load() != 3 {
+		t.Fatalf("expected a single request on 404, got %v and %d requests", err, count.Load())
+	}
+}
 
 func TestUnpackOnlyReturnsKnownRegularFiles(t *testing.T) {
 	var b bytes.Buffer

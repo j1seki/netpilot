@@ -410,11 +410,11 @@ jobs:
             found { print }
           ' CHANGELOG.md)
           notes=$(cat <<EOF
-          NetPilot $tag — Multi-Adapter Network Control Center, bundled with official net-merge ${ENGINE_TAG}.
+          NetPilot $tag — Multi-Adapter Network Control Center, bundled with upstream net-merge ${ENGINE_TAG}.
 
           Release channel: **${channel_label}** — ${channel_note}
 
-          NetPilot's integrated engine is ${nm_ver}. The official engine is bundled separately.
+          NetPilot's integrated engine is ${nm_ver}. The separate engine is built from the upstream tag with NetPilot’s Go toolchain.
 
           ${changes}
 

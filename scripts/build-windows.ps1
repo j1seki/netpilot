@@ -32,7 +32,7 @@ try {
         Invoke-NetPilotBuildStep 'Build frontend' { npm run build }
     } finally { Pop-Location }
 
-    Invoke-NetPilotBuildStep 'Bundle official net-merge' { go run scripts/bundle-net-merge.go windows amd64 $EngineTag }
+    Invoke-NetPilotBuildStep 'Bundle upstream net-merge' { go run scripts/bundle-net-merge.go windows amd64 $EngineTag }
     Copy-Item internal/netmerge/embedded/bin/wintun.dll, internal/netmerge/embedded/bin/wintun-LICENSE.txt, packaging/netpilot.ico -Destination dist -Force
 
     # Keep the resource generation and bundler native when building a ZIP on Linux.
