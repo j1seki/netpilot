@@ -60,7 +60,10 @@ jobs:
         run: go test -v ./tests/linux
       - name: macOS platform suite
         if: runner.os == 'macOS'
-        run: go test -v ./tests/macos
+        run: |
+          go test -v ./tests/macos
+          go test -c -o "$RUNNER_TEMP/utun.test" ./tests/macos
+          sudo env NETPILOT_TEST_TUN=1 "$RUNNER_TEMP/utun.test" -test.v -test.run '^TestMacOSUtunLifecycle$' -test.timeout 1m
       - name: Windows platform suite
         if: runner.os == 'Windows'
         run: go test -v ./tests/windows
@@ -95,7 +98,7 @@ jobs:
         if: runner.os == 'Windows'
         env:
           NETPILOT_TEST_ECHO: '1'
-        run: go test -v -count=1 -run TestEchoLoopback ./internal/tun
+        run: go test -v -count=3 -run 'TestEchoLoopback|TestLatencyIsMeasuredWhileDownloading|TestRunSpeedtestMeasuresSystemDefault' ./internal/tun ./internal/speedtest ./cmd/netpilot
       - name: Build and check Windows portable package
         if: runner.os == 'Windows'
         env:
@@ -113,6 +116,19 @@ jobs:
           $found = (Get-Content -Raw dist/engine-version.txt).Trim()
           if ($version.ExitCode -ne 0 -or !$found.StartsWith("net-merge $want ")) { throw "Unexpected engine version $found" }
           Write-Host $found
+      - name: Exercise the packaged Wintun driver and Windows desktop
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          NETPILOT_TEST_TUN: '1'
+        run: |
+          $driverTest = Join-Path $env:RUNNER_TEMP 'driver.test.exe'
+          go test -c -o $driverTest ./tests/windows
+          if ($LASTEXITCODE -ne 0) { throw 'Compiling the Wintun test failed' }
+          Copy-Item dist/portable/wintun.dll $env:RUNNER_TEMP
+          & $driverTest -test.v -test.run '^TestWindowsWintunDeviceLifecycle$' -test.timeout 1m
+          if ($LASTEXITCODE -ne 0) { throw 'Wintun test failed' }
+          ./tests/windows/startup.ps1 dist/portable/netpilot.exe
       - name: Upload Windows portable ZIP
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"netpilot/internal/capability"
+	"netpilot/tests/internal/adaptertest"
 )
 
 // Classification: Unit
@@ -42,8 +43,6 @@ func TestMacOSRouteCommandFormatting(t *testing.T) {
 
 // Classification: Integration
 func TestMacOSUtunLifecycle(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS utun integration requires Darwin kernel; blocked on non-macOS")
-	}
-	t.Log("macOS utun lifecycle test placeholder")
+	// Let the kernel allocate an unused interface number.
+	adaptertest.Lifecycle(t, "utun")
 }

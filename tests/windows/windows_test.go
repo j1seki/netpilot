@@ -3,12 +3,16 @@
 package windows_test
 
 import (
+	"crypto/rand"
+	"fmt"
 	"runtime"
 	"testing"
-	"time"
+
+	"golang.zx2c4.com/wireguard/tun"
 
 	"netpilot/internal/apps"
 	"netpilot/internal/capability"
+	"netpilot/tests/internal/adaptertest"
 )
 
 // Classification: Unit
@@ -60,11 +64,13 @@ func TestWindowsSocketErrorMapping(t *testing.T) {
 
 // Classification: Integration
 func TestWindowsWintunDeviceLifecycle(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("Wintun integration tests require Windows kernel with Wintun.dll; blocked on non-Windows")
-	}
-	t.Log("Windows Wintun integration test placeholder")
-	time.Sleep(10 * time.Millisecond)
+	// Never reuse the application's fixed device identity or interface name.
+	guid := tun.WintunStaticRequestedGUID
+	tun.WintunStaticRequestedGUID = nil
+	t.Cleanup(func() { tun.WintunStaticRequestedGUID = guid })
+	var suffix [6]byte
+	rand.Read(suffix[:])
+	adaptertest.Lifecycle(t, fmt.Sprintf("np-%x", suffix))
 }
 
 // Classification: Unit
