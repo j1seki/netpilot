@@ -47,7 +47,7 @@ jobs:
       - name: Build frontend assets
         run: |
           cd frontend
-          npm ci || npm install
+          npm ci
           npm run build
       - name: Vet
         run: go vet ./...
@@ -72,6 +72,16 @@ jobs:
           go build -o /tmp/netpilot ./cmd/netpilot
           go build -o "$RUNNER_TEMP/net-merge" ./cmd/net-merge
           NETPILOT_TEST_ENGINE="$RUNNER_TEMP/net-merge" go test -race ./internal/netmerge ./internal/engine ./internal/tun
+      - name: Test isolated forwarding and the built UI
+        if: runner.os == 'Linux'
+        run: |
+          if [[ ! -c /dev/net/tun ]] || ! unshare --user --map-root-user --net --pid --fork --mount-proc true; then
+            echo "::warning::The runner does not support isolated TUN tests. See tests/linux/README.md."
+            exit 0
+          fi
+          (cd frontend && npx playwright install --with-deps chromium)
+          tests/linux/routing.sh /tmp/netpilot
+          tests/linux/routing.sh /tmp/netpilot --ui
       - name: Build NetPilot (macOS)
         if: runner.os == 'macOS'
         run: go build -o /tmp/netpilot ./cmd/netpilot

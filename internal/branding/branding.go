@@ -25,7 +25,7 @@ const (
 	CopyrightNotice = "© 2026 NetPilot Project. All rights reserved."
 
 	// SupportURL is the documentation and issue tracking link.
-	SupportURL = "https://github.com/netpilot-project/netpilot"
+	SupportURL = "https://github.com/j1seki/netpilot"
 
 	// WindowTitle is the default desktop application window title.
 	WindowTitle = "NetPilot — Multi-Network Manager"
@@ -33,7 +33,7 @@ const (
 
 // AppVersion is the current semver release. Kept as a var (not a const) so release
 // builds can inject the tag: -X netpilot/internal/branding.AppVersion=<tag>.
-var AppVersion = "0.4.4"
+var AppVersion = "0.4.5-rc.1"
 
 // Info returns a map of all branding metadata for frontend serialization.
 func Info() map[string]string {

@@ -36,7 +36,9 @@ SourceDir=..
 OutputDir=dist
 OutputBaseFilename=netpilot-setup
 UninstallDisplayIcon={app}\netpilot.ico
-CloseApplications=no
+; Let Windows identify only processes using the installed files.
+CloseApplications=yes
+RestartApplications=no
 UsedUserAreasWarning=no
 
 [Languages]
@@ -60,26 +62,3 @@ Name: "{autodesktop}\NetPilot"; Filename: "{app}\netpilot.exe"; IconFilename: "{
 
 [Run]
 Filename: "{app}\netpilot.exe"; Description: "Launch NetPilot now"; Flags: nowait postinstall skipifsilent
-
-[UninstallDelete]
-Type: filesandordirs; Name: "{localappdata}\netpilot"
-
-[Code]
-procedure StopNetPilot;
-var
-  rc: Integer;
-begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM netpilot.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
-end;
-
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-begin
-  StopNetPilot;
-  Result := '';
-end;
-
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-begin
-  if CurUninstallStep = usUninstall then
-    StopNetPilot;
-end;

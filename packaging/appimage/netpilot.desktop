@@ -1,12 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=NetPilot
-GenericName=Connection merger
-Comment=Use all your network adapters at once
+GenericName=Multi-network manager
+Comment=Combine network connections and manage backup links and app rules
 Exec=netpilot
 Icon=netpilot
 Terminal=false
 Categories=Network;Utility;
 Keywords=network;bandwidth;tethering;wifi;ethernet;load balancing;
 StartupNotify=false
-X-AppImage-Version=1.0

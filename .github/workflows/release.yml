@@ -77,55 +77,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Build frontend with typescript-go (tsgo)
-        run: |
-          cd frontend
-          npm ci || npm install
-          npm run build
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
-      - name: Bundle verified net-merge and build NetPilot
+      - name: Build Windows installer and portable ZIP
         env:
           ENGINE_TAG: ${{ needs.engine.outputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NETPILOT_TAG: ${{ inputs.tag || github.ref_name }}
         shell: pwsh
-        run: |
-          $version = $env:NETPILOT_TAG.TrimStart('v')
-          New-Item -ItemType Directory -Force dist | Out-Null
-          go run scripts/bundle-net-merge.go windows amd64 $env:ENGINE_TAG
-          if ($LASTEXITCODE -ne 0) { throw 'Could not bundle official net-merge' }
-          Copy-Item internal/netmerge/embedded/bin/wintun.dll dist/wintun.dll -Force
-          Copy-Item internal/netmerge/embedded/bin/wintun-LICENSE.txt dist/wintun-LICENSE.txt -Force
-
-          # Build NetPilot single binary (-H=windowsgui so no console window ever pops up; netpilot run/tray/etc. are subcommands of this binary)
-          go build -trimpath -ldflags "-s -w -H=windowsgui -X netpilot/internal/branding.AppVersion=$version" -o dist/netpilot.exe ./cmd/netpilot
-
-      - name: Build Windows installer (.exe) and Portable ZIP
-        env:
-          NETPILOT_TAG: ${{ inputs.tag || github.ref_name }}
-        shell: pwsh
-        run: |
-          $version = $env:NETPILOT_TAG.TrimStart('v')
-          # Inno Setup's VersionInfoVersion must be numeric X.Y.Z.W. Derive it from
-          # the leading version numbers, e.g. 0.4.0-beta.1 -> 0.4.0.0.
-          $numericVersion = '0.0.0.0'
-          if ($version -match '^(\d+)\.(\d+)\.(\d+)') {
-            $numericVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
-          }
-          Copy-Item packaging/netpilot.ico dist/netpilot.ico -Force
-          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe).Source }
-          & $iscc "/DVersion=$version" "/DNumericVersion=$numericVersion" installer/netpilot.iss
-          Compress-Archive -Path dist/netpilot.exe, dist/wintun.dll, dist/wintun-LICENSE.txt, dist/netpilot.ico, LICENSE, THIRD-PARTY-NOTICES.md, README.md -DestinationPath dist/netpilot-windows-amd64-portable.zip -Force
-          Get-ChildItem dist/*.exe, dist/*.zip
-          Move-Item -Path dist/netpilot-setup.exe -Destination "dist/netpilot-$version-installer.exe" -Force
+        run: ./scripts/build-windows.ps1 -Version $env:NETPILOT_TAG -EngineTag $env:ENGINE_TAG -RequireInstaller
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: |
             dist/netpilot-*-installer.exe
-            dist/netpilot-windows-amd64-portable.zip
+            dist/netpilot-*-windows-amd64-portable.zip
           if-no-files-found: error
 
   macos:
@@ -144,7 +110,7 @@ jobs:
       - name: Build frontend with typescript-go (tsgo)
         run: |
           cd frontend
-          npm ci || npm install
+          npm ci
           npm run build
       - name: Build single-binary NetPilot macOS Universal
         env:
@@ -177,15 +143,15 @@ jobs:
           chmod +x "$APP/Contents/MacOS/netpilot"
 
           mkdir -p AppIcon.iconset
-          sips -z 16 16 packaging/icons/hicolor/16x16/apps/net-merge.png --out AppIcon.iconset/icon_16x16.png
-          sips -z 32 32 packaging/icons/hicolor/32x32/apps/net-merge.png --out AppIcon.iconset/icon_16x16@2x.png
-          sips -z 32 32 packaging/icons/hicolor/32x32/apps/net-merge.png --out AppIcon.iconset/icon_32x32.png
-          sips -z 64 64 packaging/icons/hicolor/64x64/apps/net-merge.png --out AppIcon.iconset/icon_32x32@2x.png
-          sips -z 128 128 packaging/icons/hicolor/128x128/apps/net-merge.png --out AppIcon.iconset/icon_128x128.png
-          sips -z 256 256 packaging/icons/hicolor/256x256/apps/net-merge.png --out AppIcon.iconset/icon_128x128@2x.png
-          sips -z 256 256 packaging/icons/hicolor/256x256/apps/net-merge.png --out AppIcon.iconset/icon_256x256.png
-          sips -z 512 512 packaging/icons/hicolor/512x512/apps/net-merge.png --out AppIcon.iconset/icon_256x256@2x.png
-          sips -z 512 512 packaging/icons/hicolor/512x512/apps/net-merge.png --out AppIcon.iconset/icon_512x512.png
+          sips -z 16 16 packaging/icons/hicolor/16x16/apps/netpilot.png --out AppIcon.iconset/icon_16x16.png
+          sips -z 32 32 packaging/icons/hicolor/32x32/apps/netpilot.png --out AppIcon.iconset/icon_16x16@2x.png
+          sips -z 32 32 packaging/icons/hicolor/32x32/apps/netpilot.png --out AppIcon.iconset/icon_32x32.png
+          sips -z 64 64 packaging/icons/hicolor/64x64/apps/netpilot.png --out AppIcon.iconset/icon_32x32@2x.png
+          sips -z 128 128 packaging/icons/hicolor/128x128/apps/netpilot.png --out AppIcon.iconset/icon_128x128.png
+          sips -z 256 256 packaging/icons/hicolor/256x256/apps/netpilot.png --out AppIcon.iconset/icon_128x128@2x.png
+          sips -z 256 256 packaging/icons/hicolor/256x256/apps/netpilot.png --out AppIcon.iconset/icon_256x256.png
+          sips -z 512 512 packaging/icons/hicolor/512x512/apps/netpilot.png --out AppIcon.iconset/icon_256x256@2x.png
+          sips -z 512 512 packaging/icons/hicolor/512x512/apps/netpilot.png --out AppIcon.iconset/icon_512x512.png
           iconutil -c icns AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
           rm -rf AppIcon.iconset
 
@@ -254,10 +220,11 @@ jobs:
             echo "apt attempt $i failed; retrying in 15s"
             sleep 15
           done
+          exit 1
       - name: Build frontend with typescript-go (tsgo)
         run: |
           cd frontend
-          npm ci || npm install
+          npm ci
           npm run build
       - name: Build single-binary NetPilot (Linux)
         env:
@@ -276,57 +243,11 @@ jobs:
           want_engine=$(tr -d '[:space:]' < internal/netmerge/VERSION)
           built_engine=$(./dist/netpilot version 2>/dev/null || true)
           bash scripts/check-engine-version.sh "$want_engine" "$built_engine"
-      - name: Build Universal Portable AppImage (All Desktop Environments)
-        run: |
-          set -euo pipefail
-          appdir=AppDir
-          rm -rf "$appdir"
-          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" \
-                   "$appdir/usr/share/icons/hicolor/32x32/apps" \
-                   "$appdir/usr/share/icons/hicolor/128x128/apps" \
-                   "$appdir/usr/share/icons/hicolor/256x256/apps" \
-                   "$appdir/usr/share/icons/hicolor/512x512/apps" \
-                   "$appdir/usr/share/doc/netpilot"
-          cp dist/netpilot "$appdir/usr/bin/netpilot"
-          chmod +x "$appdir/usr/bin/netpilot"
-
-          cp packaging/appimage/netpilot.desktop "$appdir/netpilot.desktop"
-          cp packaging/appimage/netpilot.desktop "$appdir/usr/share/applications/netpilot.desktop"
-          for sz in 32x32 128x128 256x256 512x512; do
-            cp "packaging/icons/hicolor/$sz/apps/net-merge.png" \
-               "$appdir/usr/share/icons/hicolor/$sz/apps/netpilot.png"
-          done
-          cp "$appdir/usr/share/icons/hicolor/512x512/apps/netpilot.png" "$appdir/netpilot.png"
-          ln -sf netpilot.png "$appdir/.DirIcon"
-          cp LICENSE THIRD-PARTY-NOTICES.md "$appdir/usr/share/doc/netpilot/"
-
-          cat > "$appdir/AppRun" <<'APPRUN'
-          #!/bin/sh
-          HERE="$(dirname "$(readlink -f "$0")")"
-          export APPDIR="$HERE"
-          export PATH="$HERE/usr/bin:$PATH"
-          export LD_LIBRARY_PATH="$HERE/usr/lib:${LD_LIBRARY_PATH:-}"
-          export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-
-          # Ensure StatusNotifierItem / AppIndicator tray icons resolve across KDE, GNOME, XFCE, Cinnamon, MATE, Sway, Hyprland
-          ICON_DST="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/32x32/apps"
-          mkdir -p "$ICON_DST" 2>/dev/null || true
-          cp -f "$HERE/usr/share/icons/hicolor/32x32/apps/netpilot.png" "$ICON_DST/netpilot.png" 2>/dev/null || true
-
-          # Wayland/X11 WebKit compositing stability across desktop environments
-          export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
-
-          exec "$HERE/usr/bin/netpilot" "$@"
-          APPRUN
-          chmod +x "$appdir/AppRun"
-
-          curl -fsSL -o /tmp/appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x /tmp/appimagetool
-          ARCH=x86_64 /tmp/appimagetool --appimage-extract-and-run \
-            --no-appstream "$appdir" netpilot-linux-amd64.AppImage
-          chmod +x netpilot-linux-amd64.AppImage
-          ls -lh netpilot-linux-amd64.AppImage
+      - name: Package and verify Linux amd64 AppImage
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NETPILOT_TAG: ${{ inputs.tag || github.ref_name }}
+        run: bash scripts/package-appimage.sh dist/netpilot netpilot-linux-amd64.AppImage "$NETPILOT_TAG"
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -357,10 +278,11 @@ jobs:
             echo "apt attempt $i failed; retrying in 15s"
             sleep 15
           done
+          exit 1
       - name: Build frontend with typescript-go (tsgo)
         run: |
           cd frontend
-          npm ci || npm install
+          npm ci
           npm run build
       - name: Build single-binary NetPilot (Linux arm64)
         env:
@@ -376,55 +298,11 @@ jobs:
           want_engine=$(tr -d '[:space:]' < internal/netmerge/VERSION)
           built_engine=$(./dist/netpilot version 2>/dev/null || true)
           bash scripts/check-engine-version.sh "$want_engine" "$built_engine"
-      - name: Build arm64 Portable AppImage
-        run: |
-          set -euo pipefail
-          appdir=AppDir-arm64
-          rm -rf "$appdir"
-          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" \
-                   "$appdir/usr/share/icons/hicolor/32x32/apps" \
-                   "$appdir/usr/share/icons/hicolor/128x128/apps" \
-                   "$appdir/usr/share/icons/hicolor/256x256/apps" \
-                   "$appdir/usr/share/icons/hicolor/512x512/apps" \
-                   "$appdir/usr/share/doc/netpilot"
-          cp dist/netpilot "$appdir/usr/bin/netpilot"
-          chmod +x "$appdir/usr/bin/netpilot"
-
-          cp packaging/appimage/netpilot.desktop "$appdir/netpilot.desktop"
-          cp packaging/appimage/netpilot.desktop "$appdir/usr/share/applications/netpilot.desktop"
-          for sz in 32x32 128x128 256x256 512x512; do
-            cp "packaging/icons/hicolor/$sz/apps/net-merge.png" \
-               "$appdir/usr/share/icons/hicolor/$sz/apps/netpilot.png"
-          done
-          cp "$appdir/usr/share/icons/hicolor/512x512/apps/netpilot.png" "$appdir/netpilot.png"
-          ln -sf netpilot.png "$appdir/.DirIcon"
-          cp LICENSE THIRD-PARTY-NOTICES.md "$appdir/usr/share/doc/netpilot/"
-
-          cat > "$appdir/AppRun" <<'APPRUN'
-          #!/bin/sh
-          HERE="$(dirname "$(readlink -f "$0")")"
-          export APPDIR="$HERE"
-          export PATH="$HERE/usr/bin:$PATH"
-          export LD_LIBRARY_PATH="$HERE/usr/lib:${LD_LIBRARY_PATH:-}"
-          export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-
-          ICON_DST="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/32x32/apps"
-          mkdir -p "$ICON_DST" 2>/dev/null || true
-          cp -f "$HERE/usr/share/icons/hicolor/32x32/apps/netpilot.png" "$ICON_DST/netpilot.png" 2>/dev/null || true
-
-          export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
-
-          exec "$HERE/usr/bin/netpilot" "$@"
-          APPRUN
-          chmod +x "$appdir/AppRun"
-
-          curl -fsSL -o /tmp/appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage
-          chmod +x /tmp/appimagetool
-          ARCH=aarch64 /tmp/appimagetool --appimage-extract-and-run \
-            --no-appstream "$appdir" netpilot-linux-arm64.AppImage
-          chmod +x netpilot-linux-arm64.AppImage
-          ls -lh netpilot-linux-arm64.AppImage
+      - name: Package and verify Linux arm64 AppImage
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NETPILOT_TAG: ${{ inputs.tag || github.ref_name }}
+        run: bash scripts/package-appimage.sh dist/netpilot netpilot-linux-arm64.AppImage "$NETPILOT_TAG"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-arm64
@@ -455,7 +333,7 @@ jobs:
             base=$(basename "$file")
             case "$base" in
               "netpilot-${version}-installer.exe") name="$base" ;;
-              netpilot-windows-amd64-portable.zip) name="netpilot-${version}-windows-amd64-portable.zip" ;;
+              "netpilot-${version}-windows-amd64-portable.zip") name="$base" ;;
               netpilot-macos-universal.dmg)        name="netpilot-${version}-macos-universal.dmg" ;;
               netpilot-linux-amd64.AppImage)       name="netpilot-${version}-linux-amd64.AppImage" ;;
               netpilot-linux-arm64.AppImage)       name="netpilot-${version}-linux-arm64.AppImage" ;;

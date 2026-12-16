@@ -16,8 +16,7 @@ function Invoke-Native {
 
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must look like 1.2.3, got '$Version'" }
 
-if (Test-Path dist) { Remove-Item dist -Recurse -Force }
-New-Item -ItemType Directory dist | Out-Null
+New-Item -ItemType Directory -Force dist | Out-Null
 
 Invoke-Native 'go vet'  { go vet ./... }
 Invoke-Native 'go test' { go test ./... }
@@ -52,5 +51,5 @@ if ($RepoUrl) { $isccArgs += "/DRepoUrl=$RepoUrl" }
 Invoke-Native 'inno setup' { & $iscc @isccArgs installer\net-merge.iss }
 
 $portable = "dist\net-merge-$Version-portable.zip"
-Compress-Archive -Path dist\netpilot.exe, dist\net-merge.exe, dist\net-merge-tray.exe, dist\wintun.dll, dist\wintun-LICENSE.txt, LICENSE, THIRD-PARTY-NOTICES.md, README.md -DestinationPath $portable
+Compress-Archive -Path dist\netpilot.exe, dist\net-merge.exe, dist\net-merge-tray.exe, dist\wintun.dll, dist\wintun-LICENSE.txt, LICENSE, THIRD-PARTY-NOTICES.md, README.md -DestinationPath $portable -Force
 Get-ChildItem dist\net-merge-setup-$Version.exe, $portable | ForEach-Object { '{0}  {1:N1} MB' -f $_.Name, ($_.Length / 1MB) }
