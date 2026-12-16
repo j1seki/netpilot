@@ -11,8 +11,8 @@ case ${2:-} in
     # Keep the installed Playwright browser available inside the temporary home.
     export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
     ;;
-  "") ;;
-  *) echo "usage: $0 ./dist/netpilot [--ui]" >&2; exit 2 ;;
+  ""|--ping) ;;
+  *) echo "usage: $0 ./dist/netpilot [--ui|--ping]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -47,6 +47,24 @@ for i in 1 2; do
   ip link set "link$i" up
   ip route add default via "192.0.$i.1" metric "$i"
 done
+if [[ $3 == --ping ]]; then
+  # Simulate visibly different response times on the two isolated paths.
+  export PATH="$PATH:/usr/sbin:/sbin" LC_ALL=C
+  if gateway tc qdisc add dev gw1 root netem delay 65ms &&
+      gateway tc qdisc add dev gw2 root netem delay 32ms; then
+    export CHECK_DELAY=1
+  else
+    echo "No kernel netem support. Checking reachability without a delay threshold."
+  fi
+  if [[ -e /proc/net/if_inet6 ]] && gateway ip -6 addr add 2001:db8:abcd::8/128 dev lo nodad; then
+    for i in 1 2; do
+      ip -6 addr add "2001:db8:$i::2/64" dev "link$i" nodad
+      gateway ip -6 addr add "2001:db8:$i::1/64" dev "gw$i" nodad
+      ip -6 route add default via "2001:db8:$i::1" dev "link$i" metric "$i"
+    done
+    export CHECK_IPV6=1
+  fi
+fi
 gateway python3 "$2" gateway &
 python3 -u "$2" "$1" "$3"
 LAB

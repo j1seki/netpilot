@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -14,6 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 SERVER = "198.51.100.8"
+SERVER6 = "2001:db8:abcd::8"
 BASE = f"http://{SERVER}:8000"
 API = "http://127.0.0.1:4545/api/"
 FIRST, SECOND = "192.0.1.2", "192.0.2.2"
@@ -95,6 +97,45 @@ def source():
 
 def routes():
     return subprocess.check_output(["ip", "-4", "route", "show"])
+
+
+def run_ping():
+    wait_for(lambda: api("branding"), "headless API")
+    ipv6 = os.environ.get("CHECK_IPV6") == "1"
+    delay = os.environ.get("CHECK_DELAY") == "1"
+
+    def measure(label, address, minimum):
+        text = subprocess.check_output(["ping", "-n", "-c", "3", "-i", "0.2", "-W", "2", address], text=True)
+        times = [float(ms) for ms in re.findall(r"time=([\d.]+) ms", text)]
+        assert len(times) == 3 and (not delay or min(times) >= minimum), text
+        print(f"PASS  {label} {address}  {sum(times) / len(times):.2f} ms")
+
+    def silent(address):
+        result = subprocess.run(["ping", "-n", "-c", "1", "-W", "1", address],
+                                capture_output=True, text=True, timeout=4)
+        assert result.returncode == 1 and "0 received" in result.stdout, result
+
+    measure("Native", SERVER, 60)
+    if ipv6:
+        measure("Native IPv6", SERVER6, 60)
+    api("mobile/settings", dict(mtu=1420, ipv6Mode="on" if ipv6 else "off",
+        scheduling="balanced", adapter="link2", autoApply=False,
+        probeTargetsV4=[f"{SERVER}:8000"], probeTargetsV6=[f"[{SERVER6}]:8000"] if ipv6 else []))
+    api("netmerge/routing-mode", dict(mode="backup", primary="link1", secondary="link2"))
+    api("netmerge/toggle", {"on": True})
+    wait_for(lambda: api("netmerge/status").get("activeUplink") == "link1", "primary link")
+    measure("Tunnel on primary", SERVER, 60)
+    silent("198.51.100.99")
+    if ipv6:
+        wait_for(lambda: any(n["State6"] == "up" for n in api("netmerge/status")["nics"]), "IPv6 link")
+        measure("IPv6 tunnel", SERVER6, 30)
+        silent("2001:db8:abcd::99")
+    api("netmerge/routing-mode", dict(mode="backup", primary="link2", secondary="link1"))
+    wait_for(lambda: api("netmerge/status").get("activeUplink") == "link2", "secondary link")
+    measure("Tunnel after switch", SERVER, 30)
+    print("PASS  Unassigned destinations never answer locally")
+    api("netmerge/toggle", {"on": False})
+    measure("Native after stop", SERVER, 60)
 
 
 def run():
@@ -222,6 +263,10 @@ if __name__ == "__main__":
         sys.exit("Use routing.sh with Python assertions enabled")
     if sys.argv[1] == "gateway":
         Thread(target=resolver, daemon=True).start()
+        if os.environ.get("CHECK_IPV6") == "1":
+            class IPv6Server(ThreadingHTTPServer):
+                address_family = socket.AF_INET6
+            Thread(target=IPv6Server((SERVER6, 8000), Destination).serve_forever, daemon=True).start()
         for probe in ("1.1.1.1", "8.8.8.8"):
             listener = ThreadingHTTPServer((probe, 443), Destination)
             Thread(target=listener.serve_forever, daemon=True).start()
@@ -234,6 +279,8 @@ if __name__ == "__main__":
                 wait_for(lambda: api("branding"), "headless API")
                 wait_for(lambda: source() == FIRST, "first direct route")
                 subprocess.run(["node", Path(__file__).with_name("desktop.cjs")], check=True)
+            elif sys.argv[2:] == ["--ping"]:
+                run_ping()
             else:
                 run()
         finally:

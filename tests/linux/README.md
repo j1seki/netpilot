@@ -10,6 +10,7 @@ for GTK 3 and WebKitGTK 4.1. Use the Go version in `go.mod` and a current Node L
 go run scripts/bundle-net-merge.go linux "$(go env GOARCH)" "$(cat internal/netmerge/VERSION)"
 go build -tags gtk3 -o ./dist/netpilot-test ./cmd/netpilot
 tests/linux/startup.sh ./dist/netpilot-test
+tests/linux/routing.sh ./dist/netpilot-test --ping
 tests/linux/routing.sh ./dist/netpilot-test
 tests/linux/routing.sh ./dist/netpilot-test --ui
 ```
@@ -24,7 +25,12 @@ has no path to the host network or public internet. The tests compare routes
 before startup and after shutdown. Allow the script to exit so it can remove the
 temporary profile.
 
-The first run exercises TUN and SOCKS5 forwarding, process and DNS rules,
+The `--ping` run sends real ICMP echo requests before, during and after routing.
+Unassigned addresses must stay silent. With Linux netem available, it delays
+the two virtual paths by 65 and 32 ms to catch accidental local replies. It
+also tests IPv6 when available.
+
+The default run exercises TUN and SOCKS5 forwarding, process and DNS rules,
 fallback, quota enforcement and reset, connectivity probes, and the selected-link
 benchmark. It does not require a browser.
 

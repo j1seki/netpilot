@@ -102,6 +102,12 @@ Stop Net-Merge and its SOCKS5 proxy. Open **Settings → Net-Merge Engine**, cho
 | Official download | A newer or older upstream Speed binary verified against release checksums. Older binaries may lack later fixes. |
 | External executable | A compatible local net-merge executable you trust. |
 
+### Game ping
+
+Use **NetPilot engine (Backup + Speed)** for game latency. The integrated tunnel forwards IPv4 and IPv6 echo requests to the remote host. When a game is already exchanging UDP traffic with the same address, NetPilot prefers that link unless a destination rule specifies another. A server that filters ping can time out. Some games use their own latency measurements.
+
+An upstream engine can answer ping locally and show 0 ms. To switch, stop Net-Merge and SOCKS5, select the NetPilot engine under **Settings → Net-Merge Engine**, choose **Use this engine**, and start Net-Merge again. Open **Tools → Ping** to check a host that responds to ICMP.
+
 ### Verifying an application rule
 
 Save the rule in **Application Routing** or **Rules**, then open **Active Processes → Inspect → Routing rules**. The live test reports the adapter and source IP of a TCP connection opened by NetPilot using the matching rule. **Forwarded activity** shows observed rule matches as the inspected app opens fresh connections through the NetPilot tunnel or proxy.

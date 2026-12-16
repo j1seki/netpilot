@@ -211,6 +211,8 @@ export const Tools: React.FC<LiveViewProps> = ({ telemetry }) => {
             )}
           </div>
 
+          {telemetry.status?.isRunning && telemetry.status.runningSource !== 'builtin' &&
+            <p className="mobile-warning">A separate engine may answer locally and show 0 ms. Choose the NetPilot engine in Settings to measure the remote host.</p>}
           <form className="tool-inputs" aria-label="Ping"
             onChange={() => setPingResult(null)} onSubmit={e => { e.preventDefault(); void runPing(); }}>
             <input

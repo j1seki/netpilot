@@ -263,7 +263,8 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
         </div>
 
         <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '12px' }}>
-          The NetPilot engine supports Speed, Backup, app rules and SOCKS5. Official releases use Speed mode.
+          The NetPilot engine supports Speed, Backup, app rules, SOCKS5 and real network ping.
+          {engineSource !== 'builtin' && ' Separate engines use Speed mode and may answer ping locally, making games show 0 ms.'}
           {engineRunning && <strong> Stop Net-Merge and its SOCKS5 proxy before switching engines.</strong>}
         </p>
 

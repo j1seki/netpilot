@@ -97,6 +97,7 @@ func (b *Balancer) DialPinned(ctx context.Context, host string, port int) (net.C
 type udpFlowActivity struct {
 	mu                        sync.Mutex
 	started, lastActive       time.Time
+	lastPeer                  netip.Addr
 	packets, smallPkts, bytes int64
 
 	// app is shared by every socket of the same application port. trackUDP sets it before the socket
@@ -157,8 +158,11 @@ func (u *udpFlowActivity) record(n int, addr net.Addr, now time.Time) {
 		u.smallPkts = 0
 		u.bytes = 0
 	}
-	if ua, ok := addr.(*net.UDPAddr); ok && u.app != nil {
-		u.app.add(ua.AddrPort(), now)
+	if ua, ok := addr.(*net.UDPAddr); ok {
+		u.lastPeer = ua.AddrPort().Addr().Unmap()
+		if u.app != nil {
+			u.app.add(ua.AddrPort(), now)
+		}
 	}
 	if now.After(u.lastActive) {
 		u.lastActive = now

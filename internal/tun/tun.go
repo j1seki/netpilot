@@ -167,13 +167,14 @@ func (p tunProxy) DialUDP(m *M.Metadata) (net.PacketConn, error) {
 // Tun is the system-wide switch: On creates the adapter and routes, Off removes them. Both are
 // idempotent. If the process dies, the adapter and its routes die with it.
 type Tun struct {
-	mu  sync.Mutex
-	B   *engine.Balancer // set before On
-	MTU int              // set before On; see DefaultMTU
-	dev device.Device
-	stk *stack.Stack
-	idx int
-	on  bool
+	mu   sync.Mutex
+	B    *engine.Balancer // set before On
+	MTU  int              // set before On; see DefaultMTU
+	dev  device.Device
+	stk  *stack.Stack
+	echo *echoRelay
+	idx  int
+	on   bool
 }
 
 // DefaultMTU is the TUN's MTU, used both by the userland stack and by the OS. TUN traffic never
@@ -228,6 +229,7 @@ func (t *Tun) open() error {
 		return err
 	}
 	installForwarders(stk, t.B.V6Allowed)
+	t.echo = installEchoRelay(stk, t.B)
 	t.dev, t.stk = dev, stk
 	return nil
 }
@@ -260,6 +262,7 @@ func (t *Tun) On() (err error) {
 		}
 	}()
 	tunnel.T().SetProxy(tunProxy{t.B})
+	t.echo.start()
 
 	ip4 := pickNet(usedNets(t.dev.Name()))
 	if ip4.Addr() != tunRange.Addr().Next() {
@@ -277,6 +280,7 @@ func (t *Tun) Off() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if keepDevice && t.dev != nil {
+		t.echo.stop()
 		if t.idx != 0 {
 			delRoutes(t.idx) // traffic falls straight back to the normal default route
 		}
@@ -295,6 +299,8 @@ func (t *Tun) Close() {
 }
 
 func (t *Tun) teardown() {
+	t.echo.stop()
+	t.echo = nil
 	if t.idx != 0 {
 		delRoutes(t.idx) // traffic falls straight back to the normal default route
 	}
