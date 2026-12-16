@@ -2,7 +2,7 @@ module netpilot
 
 go 1.27
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	fyne.io/systray v1.12.2
@@ -11,8 +11,8 @@ require (
 	github.com/vishvananda/netlink v1.3.1
 	github.com/wailsapp/wails/v3 v3.0.0
 	github.com/xjasonlyu/tun2socks/v2 v2.7.0
-	golang.org/x/net v0.62.0
-	golang.org/x/sys v0.49.0
+	golang.org/x/net v0.64.0
+	golang.org/x/sys v0.50.0
 	golang.zx2c4.com/wireguard v0.0.0-20260522210424-ecfc5a8d5446
 	gvisor.dev/gvisor v0.0.0-20260701204157-69c2d17aea96
 	modernc.org/sqlite v1.61.1
