@@ -847,3 +847,34 @@ button:disabled {
 @media (max-width: 900px) {
   .tools-page .grid-2 { grid-template-columns: minmax(0, 1fr); }
 }
+
+.settings-message {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  margin: 0;
+  align-items: center;
+  background: var(--bg-card);
+  box-shadow: var(--card-shadow);
+}
+.settings-message.diagnostic-success { color: var(--text-success); }
+.settings-message button { margin-left: auto; }
+.close-options button {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 14px;
+  text-align: left;
+  background: var(--bg-primary);
+  border-radius: 8px;
+  border: 1px solid var(--border-control);
+  cursor: pointer;
+  font: inherit;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.close-options button:hover { background: var(--bg-card-hover); }
+.close-options button[aria-pressed='true'] { border-color: var(--border-selected); background: var(--surface-selected); }
+.close-options strong { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-primary); }
+.close-options button[aria-pressed='true'] strong { color: var(--text-selected); }

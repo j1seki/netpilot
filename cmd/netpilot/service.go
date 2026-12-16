@@ -2115,7 +2115,7 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"clipboard/copy", "notifications/test", "notifications/system-settings", "netmerge/toggle", "netmerge/autostart", "netmerge/limit",
 		"netmerge/cleanup", "netmerge/socks", "netmerge/routing-mode", "system/console",
 		"ttl/apply", "ttl/restore", "tools/ping", "tools/dns", "tools/port", "tools/wol",
-		"usage/reset", "config/import", "adapter-caps/quota", "rules/reset-usage":
+		"usage/reset", "config/preview", "config/import", "adapter-caps/quota", "rules/reset-usage":
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -3001,9 +3001,18 @@ func (s *NetPilotService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="netpilot-config.json"`)
 		_ = json.NewEncoder(w).Encode(bundle)
 
-	case path == "config/import":
+	case path == "config/preview" || path == "config/import":
 		var bundle ConfigBundle
-		if !decodeAPIObject(w, r, &bundle) {
+		if !decodeAPIObject(w, r, &bundle, "schema", "version", "rules", "adapterCaps") {
+			return
+		}
+		if path == "config/preview" {
+			review, err := s.previewConfigBundle(bundle)
+			if err != nil {
+				invalidRequest(w, err.Error())
+				return
+			}
+			_ = json.NewEncoder(w).Encode(review)
 			return
 		}
 		res, err := s.ImportConfigBundle(bundle)

@@ -202,10 +202,10 @@ export const Analytics = ({ active, telemetry }: LiveViewProps) => {
       )}
 
       <div className="card metrics-units" style={{ marginBottom: 0 }}>
-        <label>Traffic volume<select value={volumeUnit} onChange={e => setVolumeUnit(e.target.value as VolumeUnit)}>
+        <label>Traffic volume<select aria-label="Traffic volume" value={volumeUnit} onChange={e => setVolumeUnit(e.target.value as VolumeUnit)}>
           {volumeUnits.map(unit => <option value={unit} key={unit}>{unit}</option>)}
         </select></label>
-        <label>Transfer rate<select value={rateUnit} onChange={e => setRateUnit(e.target.value as RateUnit)}>
+        <label>Transfer rate<select aria-label="Transfer rate" value={rateUnit} onChange={e => setRateUnit(e.target.value as RateUnit)}>
           {rateUnits.map(unit => <option value={unit} key={unit}>{unit}</option>)}
         </select></label>
       </div>

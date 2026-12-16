@@ -42,9 +42,17 @@ export function Notifications() {
     <div className="notification-options">
       {topics.map(([key, label]) => <label key={key}>
         <input type="checkbox" checked={status?.preferences[key] ?? false} disabled={busy || !status} onChange={e => {
-          if (!status) return;
+          if (!status || busy) return;
           const preferences = { ...status.preferences, [key]: e.target.checked };
-          void run(async () => setStatus(await api.saveNotifications(preferences)));
+          setStatus({ ...status, preferences });
+          void run(async () => {
+            try {
+              setStatus(await api.saveNotifications(preferences));
+            } catch (err) {
+              setStatus(status);
+              throw err;
+            }
+          });
         }} /> {label}
       </label>)}
     </div>

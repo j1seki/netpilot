@@ -1119,6 +1119,16 @@ export const api = {
     return requireApi(res, 'config/export');
   },
 
+  async previewConfigBundle(file: File): Promise<ConfigBundle> {
+    if (file.size > 16 * 1024 * 1024) throw new Error('Choose a NetPilot configuration file of 16 MiB or less.');
+    const res = await fetchApi<ConfigBundle>('config/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: await file.text(),
+    });
+    return requireApi(res, 'config/preview');
+  },
+
   async importConfigBundle(bundle: ConfigBundle): Promise<ConfigImportResult> {
     const res = await fetchApi<ConfigImportResult>('config/import', {
       method: 'POST',

@@ -261,6 +261,72 @@ async function exercise(page, base) {
   await until(async () => await label('Friendly name for link1').inputValue() === '');
   console.log('PASS  Invalid DNS recovery, ICMP, TCP, loopback Wake-on-LAN and adapter labels');
 
+  async function download(name) {
+    const pending = page.waitForEvent('download');
+    await click(name);
+    const file = await pending;
+    const contents = fs.readFileSync(await file.path(), 'utf8');
+    await file.delete();
+    return contents;
+  }
+
+  await click('Settings');
+  await click('Quit NetPilot');
+  await onStatus(s => s.config.closeAction === 'close');
+  const bundle = JSON.parse(await download('Export Configuration'));
+  assert.equal(bundle.netMerge.closeAction, 'close');
+  assert.equal(bundle.speedLimits.link2, 7);
+  assert.deepEqual(bundle.netMerge.probeTargetsV4, [probe]);
+  await click('Minimize to System Tray');
+  await onStatus(s => s.config.closeAction === 'minimize');
+  const preview = page.getByRole('region', { name: 'Review configuration' });
+  async function chooseBundle(contents) {
+    const file = page.waitForEvent('filechooser');
+    await click('Import Configuration');
+    await (await file).setFiles({ name: 'private.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(contents)) });
+  }
+  await chooseBundle({ ...bundle, speedLimits: { link2: -1 } });
+  await page.getByText(/invalid speed cap/).waitFor();
+  assert(!await preview.isVisible());
+  assert.equal((await status()).limits.link2, 7);
+  await chooseBundle(bundle);
+  await preview.waitFor();
+  assert.equal((await status()).config.closeAction, 'minimize');
+  await preview.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal((await status()).config.closeAction, 'minimize');
+  await chooseBundle(bundle);
+  await click('Confirm import');
+  await preview.waitFor({ state: 'hidden' });
+  await onStatus(s => s.config.closeAction === 'close' && s.limits.link2 === 7);
+  await click('Minimize to System Tray');
+  await onStatus(s => s.config.closeAction === 'minimize');
+  const desktop = label('Also show desktop banners');
+  await desktop.uncheck();
+  await until(async () => (await api('notifications')).preferences.desktop === false);
+  await click('Send test');
+  await page.getByText(/In-app test delivered. Desktop banners are off/).waitFor();
+  await click('Dismiss notification');
+  console.log('PASS  Configuration download, validation, cancel, restore, window preference and test notification');
+
+  await click('Metrics');
+  await label('Traffic volume').selectOption('MiB');
+  await label('Transfer rate').selectOption('MB/s');
+  await click('Today');
+  await until(async () => await button('Export CSV').isEnabled());
+  const csv = await download('Export CSV');
+  assert.match(csv, /^Period,Interface,Application,BytesIn,BytesOut,Rx \(MiB\)/);
+  assert.match(csv, /,link[12],/);
+  const resets = calls.get('POST /api/usage/reset') || 0;
+  page.once('dialog', d => d.dismiss());
+  await click('Clear History');
+  assert.equal(calls.get('POST /api/usage/reset') || 0, resets);
+  page.once('dialog', d => d.accept());
+  await click('Reset Counters');
+  await until(() => calls.get('POST /api/usage/reset') === resets + 1);
+  assert.equal(await page.evaluate(() => localStorage.getItem('netpilot.metrics.volume')), 'MiB');
+  assert.equal(await page.evaluate(() => localStorage.getItem('netpilot.metrics.rate')), 'MB/s');
+  console.log('PASS  Metrics units, CSV contents, cancelled history deletion and confirmed counter reset');
+
   await click('Diagnostics');
   await page.getByText('Mobile link test (optional)', { exact: true }).click();
   await label('Hotspot adapter').selectOption('link2');

@@ -40,7 +40,10 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [successMsg, setSuccessMsg] = useState<string>('');
   const [savingPath, setSavingPath] = useState<boolean>(false);
-  const [configBusy, setConfigBusy] = useState<boolean>(false);
+  const [configBusy, setConfigBusy] = useState(false);
+  const [savingClose, setSavingClose] = useState(false);
+  const [savingConsole, setSavingConsole] = useState(false);
+  const engineRunning = !!(telemetry.status?.isRunning || telemetry.status?.socksRunning);
   const [pendingImport, setPendingImport] = useState<ConfigBundle | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -68,25 +71,27 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
     loadAll().catch((e) => console.error(e));
   }, []);
 
+  useEffect(() => {
+    if (!successMsg) return;
+    const timer = setTimeout(() => setSuccessMsg(''), 4500);
+    return () => clearTimeout(timer);
+  }, [successMsg]);
+
   const flashSuccess = (msg: string) => {
     setErrorMsg('');
     setSuccessMsg(msg);
-    setTimeout(() => setSuccessMsg(''), 4000);
   };
 
   const handleCloseActionChange = async (action: 'minimize' | 'close') => {
-    const previous = closeAction;
-    setCloseAction(action);
+    if (savingClose || action === closeAction) return;
+    setSavingClose(true);
     try {
-      await api.setCloseAction(action);
-      flashSuccess(
-        action === 'minimize'
-          ? 'Close button set to: Minimize to System Tray (Open NetPilot from tray).'
-          : 'Close button set to: Close Application completely.'
-      );
-    } catch (err: any) {
-      setCloseAction(previous);
-      setErrorMsg(`Could not save close-button behavior: ${err?.message || String(err)}`);
+      setCloseAction(await api.setCloseAction(action));
+      flashSuccess(action === 'minimize' ? 'NetPilot will minimize when you close the window.' : 'Closing the window will quit NetPilot.');
+    } catch (err) {
+      setErrorMsg(`Could not save close-button behavior. ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSavingClose(false);
     }
   };
 
@@ -138,13 +143,14 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
   };
 
   const handleToggleConsole = async (checked: boolean) => {
-    const previous = showConsole;
-    setShowConsole(checked);
+    setSavingConsole(true);
     try {
       await api.setConsoleVisible(checked);
+      setShowConsole(checked);
     } catch (err: any) {
-      setShowConsole(previous);
       setErrorMsg(`Could not change console visibility: ${err?.message || String(err)}`);
+    } finally {
+      setSavingConsole(false);
     }
   };
 
@@ -169,17 +175,9 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
     setErrorMsg('');
     setSuccessMsg('');
     try {
-      const text = await file.text();
-      const bundle = JSON.parse(text);
-      if (!bundle || typeof bundle !== 'object' || !Array.isArray(bundle.rules) || !Array.isArray(bundle.adapterCaps)) {
-        throw new Error('This file is not a NetPilot configuration export.');
-      }
-      if (bundle.schema !== 'netpilot.config/v1' || bundle.version !== 1) {
-        throw new Error('Choose a version 1 NetPilot configuration file.');
-      }
-      setPendingImport(bundle);
+      setPendingImport(await api.previewConfigBundle(file));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(`Could not read this configuration. ${err instanceof Error ? err.message : String(err)}`);
       setPendingImport(null);
     } finally {
       setConfigBusy(false);
@@ -208,43 +206,12 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-      {errorMsg && (
-        <div
-          style={{
-            padding: '10px 14px',
-            borderRadius: '8px',
-            background: 'rgba(244, 63, 94, 0.14)',
-            border: '1px solid rgba(244, 63, 94, 0.35)',
-            color: 'var(--text-danger)',
-            fontSize: '12px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <AlertCircle size={15} />
-          <span>{errorMsg}</span>
-        </div>
-      )}
-
-      {successMsg && (
-        <div
-          style={{
-            padding: '10px 14px',
-            borderRadius: '8px',
-            background: 'rgba(16, 185, 129, 0.14)',
-            border: '1px solid rgba(16, 185, 129, 0.35)',
-            color: 'var(--text-success)',
-            fontSize: '12px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <CheckCircle2 size={15} />
-          <span>{successMsg}</span>
-        </div>
-      )}
+      {errorMsg ? <div role="alert" className="settings-message diagnostic-feedback diagnostic-error">
+        <AlertCircle size={15} /><span>{errorMsg}</span>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setErrorMsg('')}>Dismiss</button>
+      </div> : successMsg && <div role="status" className="settings-message diagnostic-feedback diagnostic-success">
+        <CheckCircle2 size={15} /><span>{successMsg}</span>
+      </div>}
 
       {/* Automatic Updates: stable vs beta channel, checksum-verified install */}
       <UpdatePanel active={active} />
@@ -258,68 +225,21 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
             <span>Window & System Tray Behavior</span>
           </div>
           <span className="status-pill pass">
-            {closeAction === 'minimize' ? 'DEFAULT: MINIMIZE TO TRAY' : 'CLOSE APP'}
+            {closeAction === 'minimize' ? 'MINIMIZE TO TRAY' : 'CLOSE APP'}
           </span>
         </div>
 
-        <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '12px' }}>
-          Choose what happens when you click the window close (X) button. By default, NetPilot minimizes to the system tray so you can reopen NetPilot from the tray at any time.
-        </p>
-
-        <div className="grid-2" style={{ gap: '12px' }}>
-          <div
-            onClick={() => handleCloseActionChange('minimize')}
-            style={{
-              padding: '14px 16px',
-              borderRadius: '8px',
-              cursor: 'pointer',
-              background: closeAction === 'minimize' ? 'rgba(16, 185, 129, 0.08)' : 'var(--bg-primary)',
-              border: `1px solid ${closeAction === 'minimize' ? 'var(--accent-primary)' : 'var(--border-control)'}`,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '6px',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontWeight: 700, fontSize: '13px', color: 'var(--text-primary)' }}>
-                <Minimize2 size={14} color="var(--accent-primary)" />
-                <span>Minimize to System Tray (Default)</span>
-              </div>
-              {closeAction === 'minimize' && (
-                <span className="status-pill pass">ACTIVE</span>
-              )}
-            </div>
-            <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-              Clicking the close button hides the window to the system tray. Click the NetPilot tray icon or choose "Open NetPilot" from the tray menu to restore.
-            </div>
-          </div>
-
-          <div
-            onClick={() => handleCloseActionChange('close')}
-            style={{
-              padding: '14px 16px',
-              borderRadius: '8px',
-              cursor: 'pointer',
-              background: closeAction === 'close' ? 'rgba(244, 63, 94, 0.08)' : 'var(--bg-primary)',
-              border: `1px solid ${closeAction === 'close' ? 'var(--accent-danger)' : 'var(--border-control)'}`,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '6px',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontWeight: 700, fontSize: '13px', color: 'var(--text-primary)' }}>
-                <PowerOff size={14} color="var(--accent-danger)" />
-                <span>Quit / Close Application</span>
-              </div>
-              {closeAction === 'close' && (
-                <span className="status-pill fail">ACTIVE</span>
-              )}
-            </div>
-            <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-              Clicking the close button exits NetPilot completely instead of keeping it running in the system tray.
-            </div>
-          </div>
+        <div className="grid-2 close-options" role="group" aria-label="When I close the window">
+          <button type="button" aria-label="Minimize to System Tray" aria-pressed={closeAction === 'minimize'}
+            disabled={savingClose || configBusy} onClick={() => handleCloseActionChange('minimize')}>
+            <strong><Minimize2 size={14} />Minimize to System Tray</strong>
+            <span>Keep NetPilot running. Reopen it from the tray or, on Linux without a tray, the taskbar.</span>
+          </button>
+          <button type="button" aria-label="Quit NetPilot" aria-pressed={closeAction === 'close'}
+            disabled={savingClose || configBusy} onClick={() => handleCloseActionChange('close')}>
+            <strong><PowerOff size={14} />Quit NetPilot</strong>
+            <span>Exit NetPilot and stop its routing services when you close the window.</span>
+          </button>
         </div>
       </div>
 
@@ -342,7 +262,8 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
         </div>
 
         <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '12px' }}>
-          Upgrade or downgrade by selecting an official release. Stop net-merge and its SOCKS proxy before switching. The NetPilot engine is always available for Backup Failover and the in-app SOCKS proxy; official releases use Speed mode.
+          The NetPilot engine supports Speed, Backup, app rules and SOCKS5. Official releases use Speed mode.
+          {engineRunning && <strong> Stop Net-Merge and its SOCKS5 proxy before switching engines.</strong>}
         </p>
 
         <div className="engine-summary" aria-live="polite">
@@ -364,7 +285,7 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
             </select>}
           </>}
           {engineSource === 'external' && <input aria-label="Full path to net-merge executable" placeholder="Full path to net-merge executable" value={customPath} disabled={savingPath} onChange={e => setCustomPath(e.target.value)} />}
-          <button className="btn btn-primary btn-sm" onClick={handleSaveEngine} disabled={savingPath || (engineSource === 'release' && !releaseTag) || (engineSource === 'external' && !customPath.trim())}>
+          <button className="btn btn-primary btn-sm" onClick={handleSaveEngine} disabled={savingPath || configBusy || engineRunning || !binInfo || (engineSource === 'release' && !releaseTag) || (engineSource === 'external' && !customPath.trim())}>
             {savingPath ? 'Working…' : engineSource === 'release' ? 'Download & use' : 'Use this engine'}
           </button>
         </div>
@@ -381,7 +302,7 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
         </div>
 
         <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '12px' }}>
-          Save rules, speed caps, adapter quotas, friendly names and tunnel settings as JSON.
+          Save rules, speed caps, adapter quotas, friendly names, window behavior and tunnel settings as JSON.
           This file can contain application paths and network addresses. Keep it private.
         </p>
 
@@ -389,9 +310,11 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
           <strong>Review before importing</strong>
           <p>{pendingImport.rules.length} rules · {Object.keys(pendingImport.speedLimits ?? {}).length} speed caps · {pendingImport.adapterCaps.length} quotas · {pendingImport.adapterLabels?.length || 0} labels</p>
           <p>Matching rules and adapter settings, including usage counters, will be replaced. Other entries will be kept.
-            {pendingImport.netMerge && ` Tunnel settings will switch to ${pendingImport.netMerge.routingMode === 'backup' ? 'Backup' : 'Speed'} with MTU ${pendingImport.netMerge.mtu}.`}</p>
+            {pendingImport.netMerge && ` The tunnel will use ${pendingImport.netMerge.routingMode === 'backup' ? 'Backup' : 'Speed'} with MTU ${pendingImport.netMerge.mtu || 'set to default'}. The current engine and startup preference will be kept.`}</p>
+          {pendingImport.netMerge && <p>Closing the window will {pendingImport.netMerge.closeAction === 'close' ? 'quit NetPilot' : 'minimize NetPilot'}.
+            {engineRunning && ' Changes can affect new connections. Restart routing for MTU changes.'}</p>}
           <div className="mobile-actions">
-            <button type="button" className="btn btn-primary btn-sm" disabled={configBusy} onClick={confirmImport}>Confirm import</button>
+            <button type="button" className="btn btn-primary btn-sm" disabled={configBusy || savingPath || savingClose} onClick={confirmImport}>Confirm import</button>
             <button type="button" className="btn btn-secondary btn-sm" disabled={configBusy} onClick={() => setPendingImport(null)}>Cancel</button>
           </div>
         </section>}
@@ -453,7 +376,7 @@ export const Settings: React.FC<LiveViewProps> = ({ active, telemetry }) => {
           >
             <input
               type="checkbox"
-              checked={showConsole}
+              checked={showConsole} disabled={savingConsole}
               onChange={e => handleToggleConsole(e.target.checked)}
             />
             <span>Show debug console</span>

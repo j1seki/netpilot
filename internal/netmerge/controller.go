@@ -1252,21 +1252,26 @@ func (c *Controller) BackupSettings() (Config, map[string]float64, error) {
 	return c.config.Clone(), limits, err
 }
 
-// RestoreSettings coordinates the desktop's settings files with the SQLite
-// transaction. The callback must only write the database, without reentering
-// this controller. Publish the new scheduler settings after all writes succeed.
-func (c *Controller) RestoreSettings(config *Config, limits map[string]float64, commit func() error) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// CheckRestoreSettings performs the same checks as a restore, without writing
+// files or publishing to the scheduler. Recheck under the write lock on commit
+// because the selected engine and other speed caps may have changed since review.
+func (c *Controller) CheckRestoreSettings(config *Config, limits map[string]float64) error {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	_, _, _, err := c.planRestoreLocked(config, limits)
+	return err
+}
+
+func (c *Controller) planRestoreLocked(config *Config, limits map[string]float64) (Config, map[string]float64, map[string]float64, error) {
 	cfg := c.config
 	if config != nil {
 		cfg = config.Clone()
 		if err := ValidateConfig(cfg); err != nil {
-			return err
+			return cfg, nil, nil, err
 		}
 		cfg.EngineSource, cfg.BinaryPath, cfg.Autostart = c.config.EngineSource, c.config.BinaryPath, c.config.Autostart
 		if cfg.RoutingMode == "backup" && cfg.EngineSource != "builtin" {
-			return fmt.Errorf("Backup Failover requires the NetPilot engine. Switch engines in Settings first")
+			return cfg, nil, nil, fmt.Errorf("Backup Failover requires the NetPilot engine. Switch engines in Settings first")
 		}
 		cfg = normalizeConfig(cfg)
 	}
@@ -1275,12 +1280,25 @@ func (c *Controller) RestoreSettings(config *Config, limits map[string]float64, 
 		var err error
 		prior, err = state.LoadLimits(c.limitsDir)
 		if err != nil {
-			return err
+			return cfg, nil, nil, err
 		}
 		next = maps.Clone(prior)
 		maps.Copy(next, limits)
 	}
 	if err := c.validateRoutingLocked(cfg, next); err != nil {
+		return cfg, nil, nil, err
+	}
+	return cfg, prior, next, nil
+}
+
+// RestoreSettings coordinates the desktop's settings files with the SQLite
+// transaction. The callback must only write the database, without reentering
+// this controller. Publish the new scheduler settings after all writes succeed.
+func (c *Controller) RestoreSettings(config *Config, limits map[string]float64, commit func() error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cfg, prior, next, err := c.planRestoreLocked(config, limits)
+	if err != nil {
 		return err
 	}
 	previous := c.config

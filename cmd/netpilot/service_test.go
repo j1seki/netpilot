@@ -162,7 +162,7 @@ func TestImportConfigBundleRejectsInvalidWithoutWriting(t *testing.T) {
 	svc, database := newTestService(t)
 
 	bundle := ConfigBundle{
-		Schema: ConfigBundleSchema,
+		Schema: ConfigBundleSchema, Version: 1,
 		Rules: []db.RuleRecord{{
 			ID:      "bad-rule",
 			AppName: "Browser",
@@ -246,6 +246,9 @@ func TestPortableLimitsAndInvalidImportIsAllOrNothing(t *testing.T) {
 	} {
 		bad := bundle
 		fail(&bad)
+		if _, err := svc.previewConfigBundle(bad); err == nil {
+			t.Fatalf("bad preview succeeded: %+v", bad)
+		}
 		if _, err := svc.ImportConfigBundle(bad); err == nil {
 			t.Fatalf("bad import succeeded: %+v", bad)
 		}
@@ -258,7 +261,15 @@ func TestPortableLimitsAndInvalidImportIsAllOrNothing(t *testing.T) {
 			t.Fatalf("bad import wrote settings: %+v %v %v", got, limits, err)
 		}
 	}
-	if _, err := svc.ImportConfigBundle(bundle); err != nil {
+	review, err := svc.previewConfigBundle(bundle)
+	if err != nil || review.Rules[0].ID != "policy" || review.NetMerge.MTU != 1450 || review.SpeedLimits["phone"] != 1 {
+		t.Fatalf("invalid preview: %+v, %v", review, err)
+	}
+	before, err := svc.ExportConfigBundle()
+	if err != nil || before.NetMerge.MTU != original.MTU || before.SpeedLimits["phone"] != 3.5 || len(before.Rules) != 0 {
+		t.Fatalf("preview changed the saved configuration: %+v, %v", before, err)
+	}
+	if _, err := svc.ImportConfigBundle(review); err != nil {
 		t.Fatal(err)
 	}
 	exported, err := svc.ExportConfigBundle()

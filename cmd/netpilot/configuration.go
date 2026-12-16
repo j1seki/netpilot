@@ -91,15 +91,12 @@ func normalizeRule(rule *db.RuleRecord) {
 	rule.CustomDNS = strings.TrimSpace(rule.CustomDNS)
 }
 
-// ImportConfigBundle merges by rule ID and adapter name. Validate every item
-// before changing the database, files or running scheduler.
-func (s *NetPilotService) ImportConfigBundle(bundle ConfigBundle) (ConfigImportResult, error) {
-	var result ConfigImportResult
-	if bundle.Schema != "" && bundle.Schema != ConfigBundleSchema || bundle.Version < 0 || bundle.Version > 1 {
-		return result, fmt.Errorf("unsupported configuration schema %q (version %d)", bundle.Schema, bundle.Version)
+func (s *NetPilotService) prepareConfigBundle(bundle *ConfigBundle) error {
+	if bundle.Schema != ConfigBundleSchema || bundle.Version != 1 {
+		return fmt.Errorf("unsupported configuration schema %q (version %d)", bundle.Schema, bundle.Version)
 	}
 	if bundle.Rules == nil && bundle.AdapterCaps == nil && bundle.AdapterLabels == nil && bundle.NetMerge == nil && bundle.SpeedLimits == nil {
-		return result, fmt.Errorf("select a NetPilot configuration export")
+		return fmt.Errorf("select a NetPilot configuration export")
 	}
 	bundle.Rules = slices.Clone(bundle.Rules)
 	bundle.AdapterCaps = slices.Clone(bundle.AdapterCaps)
@@ -109,10 +106,10 @@ func (s *NetPilotService) ImportConfigBundle(bundle ConfigBundle) (ConfigImportR
 		rule := &bundle.Rules[i]
 		normalizeRule(rule)
 		if err := s.ruleEngine.ValidateRule(*rule); err != nil {
-			return result, fmt.Errorf("invalid rule %q: %w", rule.ID, err)
+			return fmt.Errorf("invalid rule %q: %w", rule.ID, err)
 		}
 		if ids[rule.ID] {
-			return result, fmt.Errorf("duplicate rule %q", rule.ID)
+			return fmt.Errorf("duplicate rule %q", rule.ID)
 		}
 		ids[rule.ID] = true
 	}
@@ -121,11 +118,11 @@ func (s *NetPilotService) ImportConfigBundle(bundle ConfigBundle) (ConfigImportR
 		cap := &bundle.AdapterCaps[i]
 		cap.InterfaceName = strings.TrimSpace(cap.InterfaceName)
 		if cap.InterfaceName == "" || ids[cap.InterfaceName] {
-			return result, fmt.Errorf("missing or duplicate adapter cap name %q", cap.InterfaceName)
+			return fmt.Errorf("missing or duplicate adapter cap name %q", cap.InterfaceName)
 		}
 		ids[cap.InterfaceName] = true
 		if cap.RxLimitMbps < 0 || cap.TxLimitMbps < 0 || cap.DataQuotaMB < 0 || cap.DataUsedMB < 0 {
-			return result, fmt.Errorf("adapter cap %q contains a negative value", cap.InterfaceName)
+			return fmt.Errorf("adapter cap %q contains a negative value", cap.InterfaceName)
 		}
 	}
 	clear(ids)
@@ -134,15 +131,39 @@ func (s *NetPilotService) ImportConfigBundle(bundle ConfigBundle) (ConfigImportR
 		label.InterfaceName = strings.TrimSpace(label.InterfaceName)
 		label.Label = strings.TrimSpace(label.Label)
 		if label.InterfaceName == "" || ids[label.InterfaceName] {
-			return result, fmt.Errorf("missing or duplicate adapter label name %q", label.InterfaceName)
+			return fmt.Errorf("missing or duplicate adapter label name %q", label.InterfaceName)
 		}
 		ids[label.InterfaceName] = true
 	}
+	if (bundle.NetMerge != nil || len(bundle.SpeedLimits) > 0) && s.netmergeCtrl == nil {
+		return fmt.Errorf("tunnel controller not initialized")
+	}
+	return nil
+}
+
+// Review the same typed document the user will approve. Do not change local
+// settings, counters or routing just because a file was opened.
+func (s *NetPilotService) previewConfigBundle(bundle ConfigBundle) (ConfigBundle, error) {
+	if err := s.prepareConfigBundle(&bundle); err != nil {
+		return ConfigBundle{}, err
+	}
+	if bundle.NetMerge != nil || len(bundle.SpeedLimits) > 0 {
+		if err := s.netmergeCtrl.CheckRestoreSettings(bundle.NetMerge, bundle.SpeedLimits); err != nil {
+			return ConfigBundle{}, err
+		}
+	}
+	return bundle, nil
+}
+
+// ImportConfigBundle merges by rule ID and adapter name. Validate every item
+// before changing the database, files or running scheduler.
+func (s *NetPilotService) ImportConfigBundle(bundle ConfigBundle) (ConfigImportResult, error) {
+	var result ConfigImportResult
+	if err := s.prepareConfigBundle(&bundle); err != nil {
+		return result, err
+	}
 	commit := func() error { return s.database.ImportSettings(bundle.Rules, bundle.AdapterCaps, bundle.AdapterLabels) }
 	if bundle.NetMerge != nil || len(bundle.SpeedLimits) > 0 {
-		if s.netmergeCtrl == nil {
-			return result, fmt.Errorf("tunnel controller not initialized")
-		}
 		if err := s.netmergeCtrl.RestoreSettings(bundle.NetMerge, bundle.SpeedLimits, commit); err != nil {
 			return result, err
 		}
