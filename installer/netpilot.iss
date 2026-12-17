@@ -49,8 +49,8 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 
 [Files]
 Source: "dist\netpilot.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "dist\wintun.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "dist\wintun-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "dist\wintun.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\wintun-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\netpilot.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion

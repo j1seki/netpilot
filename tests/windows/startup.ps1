@@ -36,7 +36,7 @@ try {
         throw 'NetPilot did not stay responsive and close normally'
     }
     if ($app.ExitCode -ne 0) { throw "Desktop exited with code $($app.ExitCode)" }
-    Write-Host 'PASS  Portable NetPilot opened a window, launched WebView2 and closed cleanly'
+    Write-Host 'PASS  NetPilot opened a window, launched WebView2 and closed cleanly'
 } finally {
     if ($app) {
         if (!$app.HasExited) { $app.Kill($true); $app.WaitForExit() }

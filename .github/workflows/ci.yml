@@ -112,24 +112,21 @@ jobs:
         env:
           NETPILOT_TEST_ECHO: '1'
         run: go test -v -count=3 -run 'TestEchoLoopback|TestLatencyIsMeasuredWhileDownloading|TestRunSpeedtestMeasuresSystemDefault' ./internal/tun ./internal/speedtest ./cmd/netpilot
-      - name: Build and check Windows portable package
+      - name: Test Windows portable updates and rollback
+        if: runner.os == 'Windows'
+        run: ./tests/windows/portable-update.ps1
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        run: choco install innosetup --no-progress -y
+      - name: Build Windows installer and portable ZIP
         if: runner.os == 'Windows'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
-        run: |
-          ./scripts/build-windows.ps1 -PortableOnly
-          $zip = Get-Item dist/netpilot-*-windows-amd64-portable.zip
-          Expand-Archive -LiteralPath $zip.FullName -DestinationPath dist/portable
-          foreach ($file in 'netpilot.exe', 'wintun.dll', 'wintun-LICENSE.txt', 'netpilot.ico') {
-            if (-not (Test-Path "dist/portable/$file")) { throw "Missing $file" }
-          }
-          $version = Start-Process -FilePath dist/portable/netpilot.exe -ArgumentList 'version' -Wait -PassThru -RedirectStandardOutput dist/engine-version.txt
-          $want = (Get-Content -Raw internal/netmerge/VERSION).Trim()
-          $found = (Get-Content -Raw dist/engine-version.txt).Trim()
-          if ($version.ExitCode -ne 0 -or !$found.StartsWith("net-merge $want ")) { throw "Unexpected engine version $found" }
-          Write-Host $found
-      - name: Exercise the packaged Wintun driver and Windows desktop
+        run: ./scripts/build-windows.ps1 -RequireInstaller
+      - name: Check the installer and launch both Windows desktops
+        if: runner.os == 'Windows'
+        run: ./tests/windows/distribution.ps1
+      - name: Exercise the packaged Wintun driver
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -141,7 +138,6 @@ jobs:
           Copy-Item dist/portable/wintun.dll $env:RUNNER_TEMP
           & $driverTest '-test.v' '-test.run' '^TestWindowsWintunDeviceLifecycle$' '-test.timeout' '1m'
           if ($LASTEXITCODE -ne 0) { throw 'Wintun test failed' }
-          ./tests/windows/startup.ps1 dist/portable/netpilot.exe
       - name: Upload Windows portable ZIP
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
