@@ -2,7 +2,8 @@
 # Builds NetPilot macOS app bundle & DMG containing both NetPilot and official net-merge binary
 set -euo pipefail
 
-VERSION="${1:-0.1.0}"
+export MACOSX_DEPLOYMENT_TARGET=13.0
+VERSION="${1:-$(sed -n 's/^var AppVersion = "\(.*\)"/\1/p' internal/branding/branding.go)}"
 VERSION="${VERSION#v}"
 mkdir -p "${2:-dist}"
 OUT_DIR="$(cd "${2:-dist}" && pwd -P)"
@@ -51,7 +52,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key>
     <string>$VERSION</string>
     <key>LSMinimumSystemVersion</key>
-    <string>10.15</string>
+    <string>13.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
