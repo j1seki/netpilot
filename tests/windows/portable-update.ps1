@@ -36,7 +36,17 @@ foreach ($interrupt in $false, $true) {
         if ((Test-Path $work) -or (Test-Path $package)) { throw 'Update files were not cleaned up' }
         Write-Host "PASS  Portable update and cleanup with simulated interruption = $interrupt"
     } finally {
-        Remove-Item -LiteralPath $test -Recurse -Force
+        # Start-Process returns before the relaunched test executable has
+        # exited. Windows keeps its image locked until the last handle closes.
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while (Test-Path -LiteralPath $test) {
+            try {
+                Remove-Item -LiteralPath $test -Recurse -Force -ErrorAction Stop
+            } catch {
+                if ([DateTime]::UtcNow -gt $deadline) { throw }
+                Start-Sleep -Milliseconds 150
+            }
+        }
     }
 }
 # The last child deliberately reports the simulated failure to its caller.
