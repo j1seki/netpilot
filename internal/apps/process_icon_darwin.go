@@ -3,7 +3,7 @@
 package apps
 
 /*
-#cgo CFLAGS: -x objective-c
+#cgo CFLAGS: -x objective-c -Werror=objc-method-access
 #cgo LDFLAGS: -framework AppKit
 #import <AppKit/AppKit.h>
 #include <stdlib.h>
@@ -17,8 +17,17 @@ static void *netpilot_icon(const char *path, int *length) {
     if (bundle.location == NSNotFound) return NULL;
     NSString *app = [exe substringToIndex:bundle.location + 4];
     NSImage *icon = [[NSWorkspace sharedWorkspace] iconForFile:app];
-    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:32 pixelsHigh:32 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    if (!icon) return NULL;
+    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc]
+      initWithBitmapDataPlanes:NULL pixelsWide:32 pixelsHigh:32
+      bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+      colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    if (!bitmap) return NULL;
     NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+    if (!ctx) {
+      [bitmap release];
+      return NULL;
+    }
     [NSGraphicsContext saveGraphicsState];
     [NSGraphicsContext setCurrentContext:ctx];
     [icon drawInRect:NSMakeRect(0,0,32,32) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
