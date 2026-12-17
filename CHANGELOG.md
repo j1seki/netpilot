@@ -5,7 +5,15 @@ entry here before pushing a version tag.
 
 ## [Unreleased]
 
-- Fixed near-zero game ping in the NetPilot engine. ICMP replies now come from the destination. An unreachable host times out, and a recent UDP connection to the same server guides adapter selection.
+## [0.4.5] - 2026-12-17
+
+**Upgrading on Windows?** If you installed a previous version with Setup, quit NetPilot from the tray and run the new installer directly. Earlier versions could download a ZIP for an installed copy. Portable users can extract all seven files together and run `netpilot.exe`.
+
+**For games**, use **Settings → Net-Merge Engine → NetPilot engine (Backup + Speed)**. Stop Net-Merge and SOCKS5 before switching, choose **Use this engine**, and restart Net-Merge. Separate upstream engines can still report 0 ms.
+
+- Fixed locally generated ping replies in the integrated tunnel. IPv4 and IPv6 pings now wait for a response from the destination. Recent UDP traffic to the same server helps select the right adapter.
+- Future Windows updates select the package for the running installation. Portable updates restore the previous files if replacement fails. Automatic installs require a verified SHA-256 checksum.
+- Fixed process icon rendering on macOS. The universal build requires macOS 13 or later.
 - On Windows, fast network requests now use the high-resolution performance counter. Short replies no longer disappear from speed test latency grades.
 - If the Linux session bus is unavailable at sign-in, the desktop stays visible and usable.
 - Updated the integrated engine to net-merge v0.4.6. Release builds include a separate Speed engine built from verified upstream sources. Switch versions in Settings and check the running version in Net-Merge.

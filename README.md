@@ -68,22 +68,28 @@ Grab the latest prebuilt package for your operating system from the **[Releases 
 | Operating System | Package | Notes |
 | :--- | :--- | :--- |
 | **🪟 Windows (10 / 11)** | **`netpilot-<version>-installer.exe`** / **`netpilot-<version>-windows-amd64-portable.zip`** | For the portable package, extract the ZIP and open `netpilot.exe`. |
-| **🍎 macOS (Universal)** | **`netpilot-<version>-macos-universal.dmg`** | Universal binary for Apple Silicon and Intel Macs. |
+| **🍎 macOS 13+ (Universal)** | **`netpilot-<version>-macos-universal.dmg`** | Universal binary for Apple Silicon and Intel Macs. |
 | **🐧 Linux x86-64** | **`netpilot-<version>-linux-amd64.AppImage`** | Portable single-file AppImage for desktop Linux. |
 | **🐧 Linux ARM64** | **`netpilot-<version>-linux-arm64.AppImage`** | Native aarch64 AppImage for Linux ARM64 desktops and VMs. |
 
+### Windows
+
+Use the [x64 installer](https://github.com/j1seki/netpilot/releases/download/v0.4.5/netpilot-0.4.5-installer.exe) to upgrade an installed copy of NetPilot to v0.4.5. Earlier builds could select a ZIP for a setup installation. Stop Net-Merge and SOCKS5 and quit NetPilot from the tray before running the installer. Your configuration stays in your user profile.
+
+For a portable installation, [download the x64 ZIP](https://github.com/j1seki/netpilot/releases/download/v0.4.5/netpilot-0.4.5-windows-amd64-portable.zip), extract all the files together, and open `netpilot.exe`. Keep `wintun.dll` next to the executable.
+
 ### Running the Linux AppImage
 
-Use the version in your downloaded filename. For example, to start the local release candidate in inspection mode, run the commands for your architecture.
+To open NetPilot in Dry-Run mode, use the commands for your architecture and the version in your downloaded filename.
 
 ```bash
 # x86-64
-chmod +x netpilot-0.4.5-rc.1-linux-amd64.AppImage
-./netpilot-0.4.5-rc.1-linux-amd64.AppImage -mode dry-run
+chmod +x netpilot-0.4.5-linux-amd64.AppImage
+./netpilot-0.4.5-linux-amd64.AppImage -mode dry-run
 
 # ARM64 (aarch64)
-chmod +x netpilot-0.4.5-rc.1-linux-arm64.AppImage
-./netpilot-0.4.5-rc.1-linux-arm64.AppImage -mode dry-run
+chmod +x netpilot-0.4.5-linux-arm64.AppImage
+./netpilot-0.4.5-linux-arm64.AppImage -mode dry-run
 ```
 
 > **Linux WebKitGTK Note:** Most desktop Linux distributions include WebKit2GTK preinstalled. On minimal installations, install the WebKit2GTK 4.1 runtime if needed:
@@ -170,7 +176,7 @@ Linux forwarding tests in isolated network namespaces, see [the test guide](test
 On macOS and Windows, omit `-tags gtk3`. On Windows, run `./scripts/build-windows.ps1`
 in PowerShell to build the portable x64 ZIP with Wintun. With Inno Setup 6 installed,
 the same script also builds the installer. On Linux, run
-`scripts/package-appimage.sh dist/netpilot dist/NetPilot.AppImage 0.4.5-rc.1` to package
+`scripts/package-appimage.sh dist/netpilot dist/NetPilot.AppImage 0.4.5` to package
 a native build. It uses GitHub CLI and curl to fetch and verify the packaging tools.
 
 ---
