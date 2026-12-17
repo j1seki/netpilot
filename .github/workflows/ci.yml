@@ -43,6 +43,8 @@ jobs:
       - name: Loopback aliases for the engine tests
         if: runner.os == 'macOS'
         run: |
+          # Wails supplies older deployment flags. Match the final link to Go's minimum.
+          echo "GOFLAGS=-ldflags=-extldflags=-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET" >> "$GITHUB_ENV"
           sudo ifconfig lo0 alias 127.0.0.2/32 || true
           sudo ifconfig lo0 alias 127.0.0.3/32 || true
       - name: Build frontend assets

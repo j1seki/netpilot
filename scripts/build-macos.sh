@@ -16,7 +16,7 @@ echo "=== Building single-binary NetPilot macOS Universal Binary (netpilot = GUI
 mkdir -p "$work/bin" "$work/dmg"
 
 for arch in amd64 arm64; do
-  CGO_ENABLED=1 GOARCH=$arch go build -trimpath -ldflags "-s -w -X netpilot/internal/branding.AppVersion=$VERSION" -o "$work/bin/netpilot-$arch" ./cmd/netpilot
+  CGO_ENABLED=1 GOARCH=$arch go build -trimpath -ldflags "-s -w -extldflags=-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -X netpilot/internal/branding.AppVersion=$VERSION" -o "$work/bin/netpilot-$arch" ./cmd/netpilot
 done
 lipo -create -output "$work/bin/netpilot" "$work/bin/netpilot-amd64" "$work/bin/netpilot-arm64"
 

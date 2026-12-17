@@ -129,9 +129,10 @@ jobs:
           go run scripts/bundle-net-merge.go darwin arm64 "$ENGINE_TAG"
 
           for arch in amd64 arm64; do
-            CGO_ENABLED=1 GOARCH=$arch go build -trimpath -ldflags "-s -w -X netpilot/internal/branding.AppVersion=$v" -o dist/netpilot-$arch ./cmd/netpilot
+            CGO_ENABLED=1 GOARCH=$arch go build -trimpath -ldflags "-s -w -extldflags=-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -X netpilot/internal/branding.AppVersion=$v" -o dist/netpilot-$arch ./cmd/netpilot
           done
           lipo -create -output dist/netpilot dist/netpilot-amd64 dist/netpilot-arm64
+          lipo dist/netpilot -verify_arch x86_64 arm64
           codesign --force --sign - dist/netpilot
 
           want_engine=$(tr -d '[:space:]' < internal/netmerge/VERSION)
