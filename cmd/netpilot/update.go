@@ -344,6 +344,9 @@ func (s *NetPilotService) InstallUpdate(ctx context.Context) (UpdateStatus, erro
 	if err != nil {
 		return s.failUpdate(err)
 	}
+	if !verified {
+		return s.failUpdate(errors.New("no SHA-256 checksum is available for this package. Use the GitHub release page to update manually"))
+	}
 
 	s.updateMu.Lock()
 	s.updateStatus.ChecksumVerified = verified
@@ -361,9 +364,6 @@ func (s *NetPilotService) InstallUpdate(ctx context.Context) (UpdateStatus, erro
 	s.updateMu.Lock()
 	s.updateStatus.State = "restarting"
 	s.updateStatus.Message = "NetPilot will restart to finish the update."
-	if !verified {
-		s.updateStatus.Message += " No published checksum was found for this release."
-	}
 	st = s.updateStatusLocked()
 	s.updateMu.Unlock()
 
