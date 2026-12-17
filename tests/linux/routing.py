@@ -50,6 +50,16 @@ class Destination(BaseHTTPRequestHandler):
         self.reply(b"ok")
 
 
+def game_server():
+    # An echo service on the same isolated destination as the ping target.
+    # Return the source address seen on the wire to verify application routing.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+        server.bind((SERVER, 7777))
+        while True:
+            data, peer = server.recvfrom(512)
+            server.sendto(peer[0].encode() + b" " + data, peer)
+
+
 def resolver():
     # Single A record, no other records. A private non-standard port lets
     # the test distinguish a rule's DNS from the address requested by the app.
@@ -134,6 +144,25 @@ def run_ping():
     wait_for(lambda: api("netmerge/status").get("activeUplink") == "link2", "secondary link")
     measure("Tunnel after switch", SERVER, 30)
     print("PASS  Unassigned destinations never answer locally")
+
+    # Keep the fast link as the system default and pin this application's
+    # game traffic to the slower one. A ping from a separate process should
+    # follow the UDP flow, including after the application resumes sending.
+    proc = next(p for p in api("applications") if p["pid"] == os.getpid())
+    api("rules", dict(id="game", appPath=proc["executable"], enabled=True,
+                      priority=20, preferredInterface="link1", fallbackInterface="link2"))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as game:
+        game.settimeout(4)
+        game.connect((SERVER, 7777))
+        for phase in ("active", "resumed"):
+            if phase == "resumed":
+                time.sleep(3.25)  # The engine expires idle peer affinity after 3 seconds.
+            message = phase.encode()
+            game.send(message)
+            assert game.recv(512) == FIRST.encode() + b" " + message
+            assert api("netmerge/status").get("activeUplink") == "link2"
+            measure(f"Ping follows {phase} UDP over link1", SERVER, 60)
+
     api("netmerge/toggle", {"on": False})
     measure("Native after stop", SERVER, 60)
 
@@ -262,6 +291,7 @@ if __name__ == "__main__":
     if not __debug__ or not host_ns or os.readlink("/proc/self/ns/net") == host_ns:
         sys.exit("Use routing.sh with Python assertions enabled")
     if sys.argv[1] == "gateway":
+        Thread(target=game_server, daemon=True).start()
         Thread(target=resolver, daemon=True).start()
         if os.environ.get("CHECK_IPV6") == "1":
             class IPv6Server(ThreadingHTTPServer):

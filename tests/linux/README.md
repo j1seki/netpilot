@@ -28,7 +28,9 @@ temporary profile.
 The `--ping` run sends real ICMP echo requests before, during and after routing.
 Unassigned addresses must stay silent. With Linux netem available, it delays
 the two virtual paths by 65 and 32 ms to catch accidental local replies. It
-also tests IPv6 when available.
+also tests IPv6 when available. The simulated game sends UDP over the slower link
+while the faster link stays primary. The server checks the source address and a
+separate ping process measures the active path before and after a pause.
 
 The default run exercises TUN and SOCKS5 forwarding, process and DNS rules,
 fallback, quota enforcement and reset, connectivity probes, and the selected-link
